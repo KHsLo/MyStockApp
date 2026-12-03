@@ -106,6 +106,8 @@ CATEGORICAL_FIELDS = [
     ('紅K實體佔布林7成', ['O', 'X'], False, ['O']),
     # ★ NEW：Mansfield20RS>0軸
     ('Mansfield20RS>0軸', ['O', 'X'], False, ['O']),
+    ('突破DC20上軌', ['O', 'X'], False, ['O']),
+    ('突破DC55上軌', ['O', 'X'], False, ['O']),
 ]
 
 # ★ 類別欄位的「顯示名稱 → 實際值」映射（僅型態需要）
@@ -2327,6 +2329,68 @@ def render_tab_weekly_ma20_breakout():
             f'weekly_ma20_intersection_{filter_key}',
             label)
 
+# =========================
+# ★ NEW：唐奇安通道突破（突破DC20上軌 / 突破DC55上軌 + 日 / 週 / 日週交集）
+#   - 過濾條件一：突破DC20上軌 == 'O'
+#   - 過濾條件二：突破DC55上軌 == 'O'
+#   - 日期鎖定為最新交易日
+# =========================
+def render_tab_donchian():
+    st.header("🎯 唐奇安通道突破")
+
+    dates = list_simply_dates()
+    if not dates:
+        st.error("❌ 找不到任何 simply_report 檔案")
+        return
+    date_str = dates[0]
+    st.caption(
+        f"📅 日期鎖定為最新交易日：**{date_str}**（此頁面不受側邊欄日期影響）"
+    )
+
+    # ---- 第一層：選擇通道週期（突破DC20上軌 / 突破DC55上軌）----
+    filter_choice = st.radio(
+        "🔍 篩選條件",
+        options=[
+            '突破DC20上軌',
+            '突破DC55上軌',
+        ],
+        index=0,
+        horizontal=True,
+        key='donchian_filter_choice',
+        help='突破DC20上軌：突破 20 期唐奇安通道上軌\n'
+             '突破DC55上軌：突破 55 期唐奇安通道上軌',
+    )
+
+    is_dc20 = (filter_choice == '突破DC20上軌')
+    col_flag = '突破DC20上軌' if is_dc20 else '突破DC55上軌'
+    label = col_flag
+    filter_key = 'dc20' if is_dc20 else 'dc55'
+
+    # ---- 第二層：顯示模式（日線 / 週線 / 日週交集）----
+    mode = st.radio(
+        "📊 顯示模式",
+        options=['日線', '週線', '日週交集'],
+        index=0,
+        horizontal=True,
+        key=f'donchian_mode_{filter_key}',
+    )
+
+    if mode == '日線':
+        _render_flag_filter_single(
+            date_str, 'daily', col_flag,
+            f'daily_donchian_{filter_key}',
+            f'{label}（日）')
+    elif mode == '週線':
+        _render_flag_filter_single(
+            date_str, 'weekly', col_flag,
+            f'weekly_donchian_{filter_key}',
+            f'{label}（週）')
+    else:
+        _render_flag_filter_intersection(
+            date_str, col_flag,
+            f'donchian_intersection_{filter_key}',
+            label)
+
 
 # =========================
 # 側邊欄（只放全域設定）
@@ -2374,7 +2438,7 @@ def main():
     (tab1, tab2, tab3, tab4,
      tab5, tab6, tab7, tab8,
      tab9, tab10, tab11, tab12,
-     tab13, tab14) = st.tabs([
+     tab13, tab14, tab15) = st.tabs([
         "🔵 初始日週指標",
         "🎯 3線糾結",
         "🎯 均線TP",
@@ -2389,6 +2453,7 @@ def main():
         "🎯 拋物線金叉",
         "🎯 supertrend翻紅",
         "🎯 突破週20MA",
+        "🎯 唐奇安通道",
     ])
     with tab1:
         render_tab_initial_merged()
@@ -2418,6 +2483,8 @@ def main():
         render_tab_supertrend_flip_red()
     with tab14:
         render_tab_weekly_ma20_breakout()
+    with tab15:
+        render_tab_donchian()
 
 
 if __name__ == "__main__":
