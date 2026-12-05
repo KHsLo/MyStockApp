@@ -2502,21 +2502,18 @@ def _render_donchian_intersection(date_str, col_inflection, freshness,
 
     st.success(f"✅ 日週 {display_label} 共振 **{len(common)} 檔**")
 
-    # 合併顯示日線上拐日與週線上拐日
-    base_cols = ['代號', '公司名稱', '產業類別', '實收資本額（億）', col_inflection]
-    if '符合數' in df_d_f.columns:
-        base_cols.append('符合數')
-    base_cols = [c for c in base_cols if c in df_d_f.columns]
-
-    result = df_d_f[df_d_f['代號'].astype(str).isin(common)][base_cols].copy()
+    # 保留日線全部欄位，並將「日上拐日、週上拐日、符合數」置頂釘選於基本 4 欄右側
+    result = df_d_f[df_d_f['代號'].astype(str).isin(common)].copy()
     result = result.rename(columns={col_inflection: f'日_{col_inflection}'})
 
     w_map = df_w_f.set_index(df_w_f['代號'].astype(str))[col_inflection].to_dict()
-    result.insert(
-        result.columns.get_loc(f'日_{col_inflection}') + 1,
-        f'週_{col_inflection}',
-        result['代號'].astype(str).map(w_map),
-    )
+    result[f'週_{col_inflection}'] = result['代號'].astype(str).map(w_map)
+
+    front_cols = ['代號', '公司名稱', '產業類別', '實收資本額（億）',
+                  f'日_{col_inflection}', f'週_{col_inflection}', '符合數']
+    front_cols = [c for c in front_cols if c in result.columns]
+    rest_cols = [c for c in result.columns if c not in front_cols]
+    result = result[front_cols + rest_cols]
 
     sort_cols = [f'日_{col_inflection}']
     sort_asc = [False]
@@ -2531,6 +2528,8 @@ def _render_donchian_intersection(date_str, col_inflection, freshness,
         f'日_{col_inflection}': st.column_config.TextColumn(f'日_{col_inflection}', pinned=True),
         f'週_{col_inflection}': st.column_config.TextColumn(f'週_{col_inflection}', pinned=True),
     }
+    if '符合數' in result.columns:
+        extra_pinned['符合數'] = st.column_config.NumberColumn('符合數', pinned=True)
     column_config = _build_pinned_config(result, extra_pinned=extra_pinned)
 
     st.dataframe(
