@@ -42,6 +42,7 @@ DATE_FIELDS = [
     '最近MJ交點', 'stochRSI最近交叉日期',
     'ut bot買入訊號日期', 'ut bot賣出訊號日期',
     'HSI金叉日期', 'HSI死叉日期',
+    'DC20斜率上拐', 'DC55斜率上拐',
 ]
 
 # 類別型欄位：(欄位名, 可選值清單, 預設勾選, 預設選中值)
@@ -106,8 +107,6 @@ CATEGORICAL_FIELDS = [
     ('紅K實體佔布林7成', ['O', 'X'], False, ['O']),
     # ★ NEW：Mansfield20RS>0軸
     ('Mansfield20RS>0軸', ['O', 'X'], False, ['O']),
-    ('突破DC20上軌', ['O', 'X'], False, ['O']),
-    ('突破DC55上軌', ['O', 'X'], False, ['O']),
 ]
 
 # ★ 類別欄位的「顯示名稱 → 實際值」映射（僅型態需要）
@@ -2330,13 +2329,229 @@ def render_tab_weekly_ma20_breakout():
             label)
 
 # =========================
-# ★ NEW：唐奇安通道突破（突破DC20上軌 / 突破DC55上軌 + 日 / 週 / 日週交集）
-#   - 過濾條件一：突破DC20上軌 == 'O'
-#   - 過濾條件二：突破DC55上軌 == 'O'
-#   - 日期鎖定為最新交易日
+# ★ NEW：唐奇安通道斜率上拐（DC20斜率上拐 / DC55斜率上拐 + 新鮮度 + 日 / 週 / 日週交集）
+#   - 記錄通道上軌斜率由 <= 0 轉 > 0 的突破起漲日期
+#   - 支援新鮮度過濾：最新交易日剛上拐 / 近 3 根 K 棒內 / 近 5 根 K 棒內 / 不限日期
 # =========================
+def _filter_df_by_dc_freshness(df, col_inflection, period_label, freshness):
+    """
+    依上拐新鮮度過濾 DataFrame，回傳 (df_filtered, info_text)。
+    - period_label: 'daily' 或 'weekly'
+    - freshness: 'latest' | '3bars' | '5bars' | 'all'
+    """
+    s_dt = pd.to_datetime(df[col_inflection], errors='coerce')
+    valid_mask = s_dt.notna()
+
+    if freshness == 'all':
+        return df[valid_mask].copy(), "所有歷史有效上拐紀錄"
+
+    # 取得該報表的最新 K 棒基準日（優先用「最後日期」欄位最大值，否則用 s_dt 最大值）
+    ref_dt = None
+    if '最後日期' in df.columns:
+        ref_series = pd.to_datetime(df['最後日期'], errors='coerce').dropna()
+        if not ref_series.empty:
+            ref_dt = ref_series.max()
+    if ref_dt is None and valid_mask.any():
+        ref_dt = s_dt.max()
+    if ref_dt is None:
+        return df.iloc[0:0].copy(), "無有效日期基準"
+
+    if freshness == 'latest':
+        # 若個股有各自的最後日期，比對各自最後日期；否則比對報表最新基準日
+        if '最後日期' in df.columns:
+            stock_last = pd.to_datetime(df['最後日期'], errors='coerce')
+            cond = valid_mask & (s_dt == stock_last.fillna(ref_dt))
+        else:
+            cond = valid_mask & (s_dt == ref_dt)
+        return df[cond].copy(), f"最新K棒（{ref_dt.strftime('%Y-%m-%d')}）剛上拐"
+
+    n_bars = 3 if freshness == '3bars' else 5
+    # 日線：近 3 根約 5 日曆天、近 5 根約 7 日曆天（涵蓋週末）；週線：近 N 週
+    cal_days = (n_bars + 2) if period_label == 'daily' else (n_bars * 7)
+    cutoff_dt = ref_dt - timedelta(days=cal_days)
+    cond = valid_mask & (s_dt >= cutoff_dt) & (s_dt <= ref_dt)
+    unit = "交易日" if period_label == 'daily' else "週"
+    return df[cond].copy(), f"近 {n_bars} {unit}內上拐（{cutoff_dt.strftime('%Y-%m-%d')} ~ {ref_dt.strftime('%Y-%m-%d')}）"
+
+
+def _render_donchian_single(date_str, period_label, col_inflection,
+                            freshness, key_prefix, display_label):
+    df = load_simply(date_str, period_label)
+    if df is None:
+        st.error(f"❌ 讀不到 simply_report_{date_str}_{period_label}.xlsx")
+        return
+
+    if col_inflection not in df.columns:
+        st.warning(f"⚠️ 此檔案缺少欄位：{col_inflection}")
+        st.info(
+            f"📋 請用新版（含斜率上拐欄位）重新產出 "
+            f"simply_report_{date_str}_{period_label}.xlsx"
+        )
+        empty_cols = [c for c in ['代號', '公司名稱', '產業類別', '實收資本額（億）']
+                      if c in df.columns]
+        st.dataframe(pd.DataFrame(columns=empty_cols), width='stretch')
+        return
+
+    df_filtered, desc_txt = _filter_df_by_dc_freshness(
+        df, col_inflection, period_label, freshness
+    )
+
+    if df_filtered.empty:
+        st.warning(f"🔍 此條件下無符合『{display_label}（{desc_txt}）』的個股")
+        return
+
+    st.caption(
+        f"📂 simply_report_{date_str}_{period_label}.xlsx "
+        f"（原始 {len(df)} 檔 → {desc_txt}：**{len(df_filtered)} 檔**）"
+    )
+
+    # 沿用完整進階篩選 UI
+    filters = build_filter_ui(df_filtered, period_label, key_prefix)
+
+    run_clicked = st.button(
+        "▶️ 開始執行",
+        type='primary',
+        key=f'{key_prefix}_run',
+        use_container_width=True,
+    )
+
+    if run_clicked:
+        result = apply_filters(df_filtered, filters)
+
+        # 排序：上拐日期由新到舊，同日期依符合數由大到小
+        sort_cols = [col_inflection]
+        sort_asc = [False]
+        if '符合數' in result.columns:
+            sort_cols.append('符合數')
+            sort_asc.append(False)
+        result = result.sort_values(
+            sort_cols, ascending=sort_asc, na_position='last'
+        ).reset_index(drop=True)
+
+        # 將 DC20/DC55 上拐欄位與符合數排到基本 4 欄右側
+        other_dc = 'DC55斜率上拐' if col_inflection == 'DC20斜率上拐' else 'DC20斜率上拐'
+        front_cols_order = ['代號', '公司名稱', '產業類別', '實收資本額（億）',
+                            col_inflection, other_dc, '符合數']
+        front_cols_order = [c for c in front_cols_order if c in result.columns]
+        rest_cols = [c for c in result.columns if c not in front_cols_order]
+        result = result[front_cols_order + rest_cols]
+
+        st.session_state[f'{key_prefix}_result'] = result
+        st.session_state[f'{key_prefix}_date'] = date_str
+
+    stored_date = st.session_state.get(f'{key_prefix}_date')
+    if stored_date and stored_date != date_str:
+        st.warning(
+            f"⚠️ 你儲存的結果日期是 {stored_date}，目前最新交易日是 {date_str}，"
+            f"請重新執行篩選"
+        )
+
+    if f'{key_prefix}_result' in st.session_state:
+        st.markdown("---")
+        other_dc = 'DC55斜率上拐' if col_inflection == 'DC20斜率上拐' else 'DC20斜率上拐'
+        extra_pinned = {
+            col_inflection: st.column_config.TextColumn(col_inflection, pinned=True),
+        }
+        if other_dc in df.columns:
+            extra_pinned[other_dc] = st.column_config.TextColumn(other_dc, pinned=True)
+        if '符合數' in df.columns:
+            extra_pinned['符合數'] = st.column_config.NumberColumn('符合數', pinned=True)
+
+        render_result(
+            st.session_state[f'{key_prefix}_result'],
+            key_prefix,
+            extra_pinned=extra_pinned,
+        )
+    else:
+        st.info("👆 設定完篩選條件後，點選「開始執行」")
+
+
+def _render_donchian_intersection(date_str, col_inflection, freshness,
+                                  key_prefix, display_label):
+    df_d = load_simply(date_str, 'daily')
+    df_w = load_simply(date_str, 'weekly')
+    if df_d is None or df_w is None:
+        st.error(f"❌ 讀不到 simply_report_{date_str}_daily.xlsx 或 _weekly.xlsx")
+        return
+
+    for df_, label, period in [(df_d, '日線', 'daily'),
+                                (df_w, '週線', 'weekly')]:
+        if col_inflection not in df_.columns:
+            st.error(
+                f"❌ {label}檔案缺少欄位：{col_inflection}\n\n"
+                f"請用新版重新產出 simply_report_{date_str}_{period}.xlsx"
+            )
+            return
+
+    df_d_f, desc_d = _filter_df_by_dc_freshness(df_d, col_inflection, 'daily', freshness)
+    df_w_f, desc_w = _filter_df_by_dc_freshness(df_w, col_inflection, 'weekly', freshness)
+
+    codes_d = set(df_d_f['代號'].astype(str))
+    codes_w = set(df_w_f['代號'].astype(str))
+    common = codes_d & codes_w
+
+    st.caption(
+        f"📂 日線（{desc_d}）：**{len(codes_d)}** 檔"
+        f" | 週線（{desc_w}）：**{len(codes_w)}** 檔"
+        f" | 交集：**{len(common)}** 檔"
+    )
+
+    if not common:
+        st.warning(f"🔍 查無日週 {display_label} 交集")
+        return
+
+    st.success(f"✅ 日週 {display_label} 共振 **{len(common)} 檔**")
+
+    # 合併顯示日線上拐日與週線上拐日
+    base_cols = ['代號', '公司名稱', '產業類別', '實收資本額（億）', col_inflection]
+    if '符合數' in df_d_f.columns:
+        base_cols.append('符合數')
+    base_cols = [c for c in base_cols if c in df_d_f.columns]
+
+    result = df_d_f[df_d_f['代號'].astype(str).isin(common)][base_cols].copy()
+    result = result.rename(columns={col_inflection: f'日_{col_inflection}'})
+
+    w_map = df_w_f.set_index(df_w_f['代號'].astype(str))[col_inflection].to_dict()
+    result.insert(
+        result.columns.get_loc(f'日_{col_inflection}') + 1,
+        f'週_{col_inflection}',
+        result['代號'].astype(str).map(w_map),
+    )
+
+    sort_cols = [f'日_{col_inflection}']
+    sort_asc = [False]
+    if '符合數' in result.columns:
+        sort_cols.append('符合數')
+        sort_asc.append(False)
+    result = result.sort_values(
+        sort_cols, ascending=sort_asc, na_position='last'
+    ).reset_index(drop=True)
+
+    extra_pinned = {
+        f'日_{col_inflection}': st.column_config.TextColumn(f'日_{col_inflection}', pinned=True),
+        f'週_{col_inflection}': st.column_config.TextColumn(f'週_{col_inflection}', pinned=True),
+    }
+    column_config = _build_pinned_config(result, extra_pinned=extra_pinned)
+
+    st.dataframe(
+        _arrow_safe(result),
+        width='stretch',
+        height=_calc_table_height(len(result)),
+        column_config=column_config,
+    )
+
+    csv = result.to_csv(index=False).encode('utf-8-sig')
+    st.download_button(
+        "📥 匯出交集結果（CSV）",
+        data=csv,
+        file_name=f"{key_prefix}_{datetime.today().strftime('%Y%m%d')}.csv",
+        mime='text/csv',
+        key=f'{key_prefix}_download_csv',
+    )
+
+
 def render_tab_donchian():
-    st.header("🎯 唐奇安通道突破")
+    st.header("🎯 唐奇安通道斜率上拐")
 
     dates = list_simply_dates()
     if not dates:
@@ -2347,26 +2562,47 @@ def render_tab_donchian():
         f"📅 日期鎖定為最新交易日：**{date_str}**（此頁面不受側邊欄日期影響）"
     )
 
-    # ---- 第一層：選擇通道週期（突破DC20上軌 / 突破DC55上軌）----
+    # ---- 第一層：選擇通道週期 ----
     filter_choice = st.radio(
-        "🔍 篩選條件",
+        "🔍 通道週期",
         options=[
-            '突破DC20上軌',
-            '突破DC55上軌',
+            'DC20斜率上拐',
+            'DC55斜率上拐',
         ],
         index=0,
         horizontal=True,
         key='donchian_filter_choice',
-        help='突破DC20上軌：突破 20 期唐奇安通道上軌\n'
-             '突破DC55上軌：突破 55 期唐奇安通道上軌',
+        help='DC20斜率上拐：20 期唐奇安通道上軌斜率由 <= 0 轉 > 0 的突破起漲日\n'
+             'DC55斜率上拐：55 期唐奇安通道上軌斜率由 <= 0 轉 > 0 的突破起漲日',
     )
 
-    is_dc20 = (filter_choice == '突破DC20上軌')
-    col_flag = '突破DC20上軌' if is_dc20 else '突破DC55上軌'
-    label = col_flag
+    is_dc20 = (filter_choice == 'DC20斜率上拐')
+    col_inflection = filter_choice
     filter_key = 'dc20' if is_dc20 else 'dc55'
 
-    # ---- 第二層：顯示模式（日線 / 週線 / 日週交集）----
+    # ---- 第二層：選擇上拐新鮮度（方案 B）----
+    freshness_label = st.radio(
+        "⏱️ 上拐新鮮度",
+        options=[
+            '最新交易日剛上拐',
+            '近 3 根 K 棒內上拐',
+            '近 5 根 K 棒內上拐',
+            '不限日期（所有上拐紀錄）',
+        ],
+        index=1,  # 預設「近 3 根 K 棒內上拐」，兼顧剛突破與起漲發動期
+        horizontal=True,
+        key=f'donchian_freshness_{filter_key}',
+    )
+
+    freshness_map = {
+        '最新交易日剛上拐': 'latest',
+        '近 3 根 K 棒內上拐': '3bars',
+        '近 5 根 K 棒內上拐': '5bars',
+        '不限日期（所有上拐紀錄）': 'all',
+    }
+    freshness = freshness_map[freshness_label]
+
+    # ---- 第三層：顯示模式（日線 / 週線 / 日週交集）----
     mode = st.radio(
         "📊 顯示模式",
         options=['日線', '週線', '日週交集'],
@@ -2375,21 +2611,23 @@ def render_tab_donchian():
         key=f'donchian_mode_{filter_key}',
     )
 
+    state_key_base = f'{filter_key}_{freshness}'
+
     if mode == '日線':
-        _render_flag_filter_single(
-            date_str, 'daily', col_flag,
-            f'daily_donchian_{filter_key}',
-            f'{label}（日）')
+        _render_donchian_single(
+            date_str, 'daily', col_inflection, freshness,
+            f'daily_donchian_{state_key_base}',
+            f'{col_inflection}（日）')
     elif mode == '週線':
-        _render_flag_filter_single(
-            date_str, 'weekly', col_flag,
-            f'weekly_donchian_{filter_key}',
-            f'{label}（週）')
+        _render_donchian_single(
+            date_str, 'weekly', col_inflection, freshness,
+            f'weekly_donchian_{state_key_base}',
+            f'{col_inflection}（週）')
     else:
-        _render_flag_filter_intersection(
-            date_str, col_flag,
-            f'donchian_intersection_{filter_key}',
-            label)
+        _render_donchian_intersection(
+            date_str, col_inflection, freshness,
+            f'donchian_intersection_{state_key_base}',
+            col_inflection)
 
 
 # =========================
