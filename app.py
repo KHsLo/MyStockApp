@@ -1,7 +1,7 @@
 # ============================================================
 # app.py：股票篩選器（Streamlit）
-#   - Tab 1：日線模式（讀 simply_report_YYYYMMDD_daily.xlsx）
-#   - Tab 2：週線模式（讀 simply_report_YYYYMMDD_weekly.xlsx）
+#   - Tab 1：日線模式（讀 IndexCross_YYYYMMDD_daily.xlsx）
+#   - Tab 2：週線模式（讀 IndexCross_YYYYMMDD_weekly.xlsx）
 #   - Tab 3：日週交集（Tab 1 ∩ Tab 2，只顯示基本 4 欄）
 #   - Tab 4：日線3線糾結 + 紅K棒
 #   - Tab 5：週線3線糾結 + 紅K棒
@@ -43,6 +43,7 @@ DATE_FIELDS = [
     'ut bot買入訊號日期', 'ut bot賣出訊號日期',
     'HSI金叉日期', 'HSI死叉日期',
     'DC20斜率上拐', 'DC55斜率上拐',
+    '最近1次TP多頭排列',
 ]
 
 # 類別型欄位：(欄位名, 可選值清單, 預設勾選, 預設選中值)
@@ -161,7 +162,7 @@ def list_simply_dates():
     """列出所有 available 的日期（YYYYMMDD）"""
     if not os.path.exists(OUTPUT_DIR):
         return []
-    pat = re.compile(r'^simply_report_(\d{8})_daily\.xlsx$')
+    pat = re.compile(r'^IndexCross_(\d{8})_daily\.xlsx$')
     dates = set()
     for f in os.listdir(OUTPUT_DIR):
         m = pat.match(f)
@@ -172,7 +173,7 @@ def list_simply_dates():
 
 @st.cache_data(show_spinner=False)
 def load_simply(date_str, period_label):
-    path = os.path.join(OUTPUT_DIR, f"simply_report_{date_str}_{period_label}.xlsx")
+    path = os.path.join(OUTPUT_DIR, f"IndexCross_{date_str}_{period_label}.xlsx")
     if not os.path.exists(path):
         return None
     try:
@@ -394,7 +395,7 @@ def apply_filters(df, filters):
         date_col = filters['_date_field']
         start, end = filters['_date_range']
         if date_col in df.columns:
-            s = pd.to_datetime(df[date_col], errors='coerce')
+            s = pd.to_datetime(df[date_col], format='mixed',errors='coerce')
             mask = mask & s.notna() & \
                    (s >= pd.to_datetime(start)) & \
                    (s <= pd.to_datetime(end))
@@ -519,10 +520,10 @@ def render_tab_daily():
 
     df = load_simply(date_str, period_label)
     if df is None:
-        st.error(f"❌ 讀不到 simply_report_{date_str}_{period_label}.xlsx")
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_{period_label}.xlsx")
         return
 
-    st.caption(f"📂 simply_report_{date_str}_{period_label}.xlsx（共 {len(df)} 檔）")
+    st.caption(f"📂 IndexCross_{date_str}_{period_label}.xlsx（共 {len(df)} 檔）")
 
     filters = build_filter_ui(df, period_label, key_prefix)
 
@@ -565,10 +566,10 @@ def render_tab_weekly():
 
     df = load_simply(date_str, period_label)
     if df is None:
-        st.error(f"❌ 讀不到 simply_report_{date_str}_{period_label}.xlsx")
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_{period_label}.xlsx")
         return
 
-    st.caption(f"📂 simply_report_{date_str}_{period_label}.xlsx（共 {len(df)} 檔）")
+    st.caption(f"📂 IndexCross_{date_str}_{period_label}.xlsx（共 {len(df)} 檔）")
 
     filters = build_filter_ui(df, period_label, key_prefix)
 
@@ -615,7 +616,7 @@ def render_tab_3line(period_label, key_prefix, title):
 
     df = load_simply(date_str, period_label)
     if df is None:
-        st.error(f"❌ 讀不到 simply_report_{date_str}_{period_label}.xlsx")
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_{period_label}.xlsx")
         return
 
     # ---- 檢查欄位是否存在 ----
@@ -625,7 +626,7 @@ def render_tab_3line(period_label, key_prefix, title):
     if missing:
         st.error(
             f"❌ 此日期檔案缺少欄位：{'、'.join(missing)}\n\n"
-            f"請用新版（V68 以上）重新產出 simply_report_{date_str}_{period_label}.xlsx"
+            f"請用新版（V68 以上）重新產出 IndexCross_{date_str}_{period_label}.xlsx"
         )
         return
 
@@ -638,7 +639,7 @@ def render_tab_3line(period_label, key_prefix, title):
         return
 
     st.caption(
-        f"📂 simply_report_{date_str}_{period_label}.xlsx "
+        f"📂 IndexCross_{date_str}_{period_label}.xlsx "
         f"（原始 {len(df)} 檔 → 3線糾結+紅K棒 **{len(df_filtered)} 檔**）"
     )
 
@@ -712,7 +713,7 @@ def render_tab_ma_ribbon(period_label, key_prefix, title):
 
     df = load_simply(date_str, period_label)
     if df is None:
-        st.error(f"❌ 讀不到 simply_report_{date_str}_{period_label}.xlsx")
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_{period_label}.xlsx")
         return
 
     # ---- 檢查欄位是否存在 ----
@@ -720,7 +721,7 @@ def render_tab_ma_ribbon(period_label, key_prefix, title):
     if col_ribbon not in df.columns:
         st.error(
             f"❌ 此日期檔案缺少欄位：{col_ribbon}\n\n"
-            f"請用新版重新產出 simply_report_{date_str}_{period_label}.xlsx"
+            f"請用新版重新產出 IndexCross_{date_str}_{period_label}.xlsx"
         )
         return
 
@@ -733,7 +734,7 @@ def render_tab_ma_ribbon(period_label, key_prefix, title):
         return
 
     st.caption(
-        f"📂 simply_report_{date_str}_{period_label}.xlsx "
+        f"📂 IndexCross_{date_str}_{period_label}.xlsx "
         f"（原始 {len(df)} 檔 → 均線TP **{len(df_filtered)} 檔**）"
     )
 
@@ -800,7 +801,7 @@ def render_tab_cci(period_label, key_prefix, title):
 
     df = load_simply(date_str, period_label)
     if df is None:
-        st.error(f"❌ 讀不到 simply_report_{date_str}_{period_label}.xlsx")
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_{period_label}.xlsx")
         return
 
     # ---- 檢查欄位是否存在 ----
@@ -808,7 +809,7 @@ def render_tab_cci(period_label, key_prefix, title):
     if col_cci not in df.columns:
         st.error(
             f"❌ 此日期檔案缺少欄位：{col_cci}\n\n"
-            f"請用新版重新產出 simply_report_{date_str}_{period_label}.xlsx"
+            f"請用新版重新產出 IndexCross_{date_str}_{period_label}.xlsx"
         )
         return
 
@@ -821,7 +822,7 @@ def render_tab_cci(period_label, key_prefix, title):
         return
 
     st.caption(
-        f"📂 simply_report_{date_str}_{period_label}.xlsx "
+        f"📂 IndexCross_{date_str}_{period_label}.xlsx "
         f"（原始 {len(df)} 檔 → CCI穿越100 **{len(df_filtered)} 檔**）"
     )
 
@@ -1132,7 +1133,7 @@ def render_tab_intersection_mansfield():
     df_d = load_simply(date_str, 'daily')
     df_w = load_simply(date_str, 'weekly')
     if df_d is None or df_w is None:
-        st.error(f"❌ 讀不到 simply_report_{date_str}_daily.xlsx 或 _weekly.xlsx")
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_daily.xlsx 或 _weekly.xlsx")
         return
 
     col_mansfield_flag = 'Mansfield20RS>0軸'
@@ -1143,7 +1144,7 @@ def render_tab_intersection_mansfield():
         if col_mansfield_flag not in df_.columns:
             st.error(
                 f"❌ {label}檔案缺少欄位：{col_mansfield_flag}\n\n"
-                f"請用新版重新產出 simply_report_{date_str}_{period}.xlsx"
+                f"請用新版重新產出 IndexCross_{date_str}_{period}.xlsx"
             )
             return
 
@@ -1219,7 +1220,7 @@ def render_tab_danzan(period_label, key_prefix, title):
 
     df = load_simply(date_str, period_label)
     if df is None:
-        st.error(f"❌ 讀不到 simply_report_{date_str}_{period_label}.xlsx")
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_{period_label}.xlsx")
         return
 
     col_sk = '最後交易日sk是否大於sd'
@@ -1234,7 +1235,7 @@ def render_tab_danzan(period_label, key_prefix, title):
         )
         st.info(
             f"📋 由於欄位缺失，無法進行篩選。"
-            f"請用新版重新產出 simply_report_{date_str}_{period_label}.xlsx"
+            f"請用新版重新產出 IndexCross_{date_str}_{period_label}.xlsx"
         )
         empty_cols = [c for c in ['代號', '公司名稱', '產業類別', '實收資本額（億）']
                       if c in df.columns]
@@ -1254,7 +1255,7 @@ def render_tab_danzan(period_label, key_prefix, title):
         return
 
     st.caption(
-        f"📂 simply_report_{date_str}_{period_label}.xlsx "
+        f"📂 IndexCross_{date_str}_{period_label}.xlsx "
         f"（原始 {len(df)} 檔 → 丹贊格 **{len(df_filtered)} 檔**）"
     )
 
@@ -1330,7 +1331,7 @@ def render_tab_hull_uptrend(period_label, key_prefix, title):
 
     df = load_simply(date_str, period_label)
     if df is None:
-        st.error(f"❌ 讀不到 simply_report_{date_str}_{period_label}.xlsx")
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_{period_label}.xlsx")
         return
 
     col_uptrend = '最後日期是uptrend'
@@ -1342,7 +1343,7 @@ def render_tab_hull_uptrend(period_label, key_prefix, title):
         )
         st.info(
             f"📋 由於欄位缺失，無法進行篩選。"
-            f"請用新版重新產出 simply_report_{date_str}_{period_label}.xlsx"
+            f"請用新版重新產出 IndexCross_{date_str}_{period_label}.xlsx"
         )
         empty_cols = [c for c in ['代號', '公司名稱', '產業類別', '實收資本額（億）']
                       if c in df.columns]
@@ -1358,7 +1359,7 @@ def render_tab_hull_uptrend(period_label, key_prefix, title):
         return
 
     st.caption(
-        f"📂 simply_report_{date_str}_{period_label}.xlsx "
+        f"📂 IndexCross_{date_str}_{period_label}.xlsx "
         f"（原始 {len(df)} 檔 → Hull 綠帶 **{len(df_filtered)} 檔**）"
     )
 
@@ -1442,7 +1443,7 @@ def render_tab_ichimoku_gyakuten(period_label, key_prefix, title,
 
     df = load_simply(date_str, period_label)
     if df is None:
-        st.error(f"❌ 讀不到 simply_report_{date_str}_{period_label}.xlsx")
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_{period_label}.xlsx")
         return
 
     col_gyakuten = filter_col
@@ -1455,7 +1456,7 @@ def render_tab_ichimoku_gyakuten(period_label, key_prefix, title,
         st.info(
             f"📋 由於欄位缺失，無法進行篩選。"
             f"請用新版（含一目均衡表 {filter_label}）重新產出 "
-            f"simply_report_{date_str}_{period_label}.xlsx"
+            f"IndexCross_{date_str}_{period_label}.xlsx"
         )
         empty_cols = [c for c in ['代號', '公司名稱', '產業類別', '實收資本額（億）']
                       if c in df.columns]
@@ -1471,7 +1472,7 @@ def render_tab_ichimoku_gyakuten(period_label, key_prefix, title,
         return
 
     st.caption(
-        f"📂 simply_report_{date_str}_{period_label}.xlsx "
+        f"📂 IndexCross_{date_str}_{period_label}.xlsx "
         f"（原始 {len(df)} 檔 → {filter_label} **{len(df_filtered)} 檔**）"
     )
 
@@ -1766,7 +1767,7 @@ def _render_flag_filter_single(date_str, period_label, col_flag,
     """
     df = load_simply(date_str, period_label)
     if df is None:
-        st.error(f"❌ 讀不到 simply_report_{date_str}_{period_label}.xlsx")
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_{period_label}.xlsx")
         return
 
     # ---- 缺欄位 → 警告 + 空表格（不終止）----
@@ -1774,7 +1775,7 @@ def _render_flag_filter_single(date_str, period_label, col_flag,
         st.warning(f"⚠️ 此檔案缺少欄位：{col_flag}")
         st.info(
             f"📋 請用新版重新產出 "
-            f"simply_report_{date_str}_{period_label}.xlsx"
+            f"IndexCross_{date_str}_{period_label}.xlsx"
         )
         empty_cols = [c for c in ['代號', '公司名稱', '產業類別', '實收資本額（億）']
                       if c in df.columns]
@@ -1790,7 +1791,7 @@ def _render_flag_filter_single(date_str, period_label, col_flag,
         return
 
     st.caption(
-        f"📂 simply_report_{date_str}_{period_label}.xlsx "
+        f"📂 IndexCross_{date_str}_{period_label}.xlsx "
         f"（原始 {len(df)} 檔 → {display_label} **{len(df_filtered)} 檔**）"
     )
 
@@ -1850,7 +1851,7 @@ def _render_flag_filter_intersection(date_str, col_flag, key_prefix, display_lab
     df_d = load_simply(date_str, 'daily')
     df_w = load_simply(date_str, 'weekly')
     if df_d is None or df_w is None:
-        st.error(f"❌ 讀不到 simply_report_{date_str}_daily.xlsx 或 _weekly.xlsx")
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_daily.xlsx 或 _weekly.xlsx")
         return
 
     for df_, label, period in [(df_d, '日線', 'daily'),
@@ -1858,7 +1859,7 @@ def _render_flag_filter_intersection(date_str, col_flag, key_prefix, display_lab
         if col_flag not in df_.columns:
             st.error(
                 f"❌ {label}檔案缺少欄位：{col_flag}\n\n"
-                f"請用新版重新產出 simply_report_{date_str}_{period}.xlsx"
+                f"請用新版重新產出 IndexCross_{date_str}_{period}.xlsx"
             )
             return
 
@@ -2012,22 +2013,273 @@ def render_tab_3line_merged():
 
 
 # =========================
-# ★ NEW：均線TP（日 / 週 / 日週交集）合併版
+# ★ NEW：均線TP（支持「滿足最後交易日均線TP條件」與「最近1次TP多頭排列 + 新鮮度」+ 日 / 週 / 日週交集）
 # =========================
+def _render_tp_bull_single(date_str, period_label, col_tp_bull,
+                           freshness, key_prefix, display_label):
+    df = load_simply(date_str, period_label)
+    if df is None:
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_{period_label}.xlsx")
+        return
+
+    if col_tp_bull not in df.columns:
+        st.warning(f"⚠️ 此檔案缺少欄位：{col_tp_bull}")
+        st.info(
+            f"📋 請用新版重新產出 IndexCross_{date_str}_{period_label}.xlsx"
+        )
+        empty_cols = [c for c in ['代號', '公司名稱', '產業類別', '實收資本額（億）']
+                      if c in df.columns]
+        st.dataframe(pd.DataFrame(columns=empty_cols), width='stretch')
+        return
+
+    # 共用日期新鮮度過濾器（會自動過濾掉 '無' 或空值，並依最新K棒基準日推算 N 根 K 棒）
+    df_filtered, desc_txt = _filter_df_by_dc_freshness(
+        df, col_tp_bull, period_label, freshness
+    )
+    desc_txt = desc_txt.replace("上拐", "轉多頭排列")
+
+    if df_filtered.empty:
+        st.warning(f"🔍 此條件下無符合『{display_label}（{desc_txt}）』的個股")
+        return
+
+    st.caption(
+        f"📂 IndexCross_{date_str}_{period_label}.xlsx "
+        f"（原始 {len(df)} 檔 → {desc_txt}：**{len(df_filtered)} 檔**）"
+    )
+
+    filters = build_filter_ui(df_filtered, period_label, key_prefix)
+
+    run_clicked = st.button(
+        "▶️ 開始執行",
+        type='primary',
+        key=f'{key_prefix}_run',
+        use_container_width=True,
+    )
+
+    if run_clicked:
+        result = apply_filters(df_filtered, filters)
+
+        # 排序：多頭排列起始日由新到舊，同日期依符合數由大到小
+        sort_cols = [col_tp_bull]
+        sort_asc = [False]
+        if '符合數' in result.columns:
+            sort_cols.append('符合數')
+            sort_asc.append(False)
+        result = result.sort_values(
+            sort_cols, ascending=sort_asc, na_position='last'
+        ).reset_index(drop=True)
+
+        # 將新欄位、趨勢與符合數釘選在基本 4 欄右側
+        trend_col = 'TP日EMA趨勢' if period_label == 'daily' else 'TP週EMA趨勢'
+        front_cols_order = ['代號', '公司名稱', '產業類別', '實收資本額（億）',
+                            col_tp_bull, trend_col, '符合數']
+        front_cols_order = [c for c in front_cols_order if c in result.columns]
+        rest_cols = [c for c in result.columns if c not in front_cols_order]
+        result = result[front_cols_order + rest_cols]
+
+        st.session_state[f'{key_prefix}_result'] = result
+        st.session_state[f'{key_prefix}_date'] = date_str
+
+    stored_date = st.session_state.get(f'{key_prefix}_date')
+    if stored_date and stored_date != date_str:
+        st.warning(
+            f"⚠️ 你儲存的結果日期是 {stored_date}，目前最新交易日是 {date_str}，"
+            f"請重新執行篩選"
+        )
+
+    if f'{key_prefix}_result' in st.session_state:
+        st.markdown("---")
+        trend_col = 'TP日EMA趨勢' if period_label == 'daily' else 'TP週EMA趨勢'
+        extra_pinned = {
+            col_tp_bull: st.column_config.TextColumn(col_tp_bull, pinned=True),
+        }
+        if trend_col in df.columns:
+            extra_pinned[trend_col] = st.column_config.TextColumn(trend_col, pinned=True)
+        if '符合數' in df.columns:
+            extra_pinned['符合數'] = st.column_config.NumberColumn('符合數', pinned=True)
+
+        render_result(
+            st.session_state[f'{key_prefix}_result'],
+            key_prefix,
+            extra_pinned=extra_pinned,
+        )
+    else:
+        st.info("👆 設定完篩選條件後，點選「開始執行」")
+
+
+def _render_tp_bull_intersection(date_str, col_tp_bull, freshness,
+                                 key_prefix, display_label):
+    df_d = load_simply(date_str, 'daily')
+    df_w = load_simply(date_str, 'weekly')
+    if df_d is None or df_w is None:
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_daily.xlsx 或 _weekly.xlsx")
+        return
+
+    for df_, label, period in [(df_d, '日線', 'daily'),
+                                (df_w, '週線', 'weekly')]:
+        if col_tp_bull not in df_.columns:
+            st.error(
+                f"❌ {label}檔案缺少欄位：{col_tp_bull}\n\n"
+                f"請用新版重新產出 IndexCross_{date_str}_{period}.xlsx"
+            )
+            return
+
+    df_d_f, desc_d = _filter_df_by_dc_freshness(df_d, col_tp_bull, 'daily', freshness)
+    df_w_f, desc_w = _filter_df_by_dc_freshness(df_w, col_tp_bull, 'weekly', freshness)
+    desc_d = desc_d.replace("上拐", "轉多頭排列")
+    desc_w = desc_w.replace("上拐", "轉多頭排列")
+
+    codes_d = set(df_d_f['代號'].astype(str))
+    codes_w = set(df_w_f['代號'].astype(str))
+    common = codes_d & codes_w
+
+    st.caption(
+        f"📂 日線（{desc_d}）：**{len(codes_d)}** 檔"
+        f" | 週線（{desc_w}）：**{len(codes_w)}** 檔"
+        f" | 交集：**{len(common)}** 檔"
+    )
+
+    if not common:
+        st.warning(f"🔍 查無日週 {display_label} 交集")
+        return
+
+    st.success(f"✅ 日週 {display_label} 共振 **{len(common)} 檔**")
+
+    result = df_d_f[df_d_f['代號'].astype(str).isin(common)].copy()
+    result = result.rename(columns={col_tp_bull: f'日_{col_tp_bull}'})
+
+    w_map = df_w_f.set_index(df_w_f['代號'].astype(str))[col_tp_bull].to_dict()
+    result[f'週_{col_tp_bull}'] = result['代號'].astype(str).map(w_map)
+
+    front_cols = ['代號', '公司名稱', '產業類別', '實收資本額（億）',
+                  f'日_{col_tp_bull}', f'週_{col_tp_bull}', '符合數']
+    front_cols = [c for c in front_cols if c in result.columns]
+    rest_cols = [c for c in result.columns if c not in front_cols]
+    result = result[front_cols + rest_cols]
+
+    sort_cols = [f'日_{col_tp_bull}']
+    sort_asc = [False]
+    if '符合數' in result.columns:
+        sort_cols.append('符合數')
+        sort_asc.append(False)
+    result = result.sort_values(
+        sort_cols, ascending=sort_asc, na_position='last'
+    ).reset_index(drop=True)
+
+    extra_pinned = {
+        f'日_{col_tp_bull}': st.column_config.TextColumn(f'日_{col_tp_bull}', pinned=True),
+        f'週_{col_tp_bull}': st.column_config.TextColumn(f'週_{col_tp_bull}', pinned=True),
+    }
+    if '符合數' in result.columns:
+        extra_pinned['符合數'] = st.column_config.NumberColumn('符合數', pinned=True)
+    column_config = _build_pinned_config(result, extra_pinned=extra_pinned)
+
+    st.dataframe(
+        _arrow_safe(result),
+        width='stretch',
+        height=_calc_table_height(len(result)),
+        column_config=column_config,
+    )
+
+    csv = result.to_csv(index=False).encode('utf-8-sig')
+    st.download_button(
+        "📥 匯出交集結果（CSV）",
+        data=csv,
+        file_name=f"{key_prefix}_{datetime.today().strftime('%Y%m%d')}.csv",
+        mime='text/csv',
+        key=f'{key_prefix}_download_csv',
+    )
+
+
 def render_tab_ma_ribbon_merged():
+    # ---- 第一層：選擇均線TP條件 ----
+    filter_choice = st.radio(
+        "🔍 篩選條件",
+        options=[
+            '最近1次TP多頭排列',
+            '滿足最後交易日均線TP條件',
+        ],
+        index=0,
+        horizontal=True,
+        key='ma_ribbon_filter_choice',
+        help='最近1次TP多頭排列：日線 EMA_TP5>13>60、週線 EMA_TP4>8>12 的起始轉折日期\n'
+             '滿足最後交易日均線TP條件：最後交易日符合 TP 條件標記為 O',
+    )
+
+    # ---- 分支 A：原本的「滿足最後交易日均線TP條件」----
+    if filter_choice == '滿足最後交易日均線TP條件':
+        mode = st.radio(
+            "📊 顯示模式",
+            options=['日線', '週線', '日週交集'],
+            index=0,
+            horizontal=True,
+            key='ma_ribbon_merged_mode',
+        )
+        if mode == '日線':
+            render_tab_ma_ribbon('daily', 'daily_ribbon', "🎯 日線 均線TP")
+        elif mode == '週線':
+            render_tab_ma_ribbon('weekly', 'weekly_ribbon', "🎯 週線 均線TP")
+        else:
+            render_tab_intersection_ribbon()
+        return
+
+    # ---- 分支 B：新增的「最近1次TP多頭排列」+ 新鮮度篩選 ----
+    st.header("🎯 均線TP多頭排列")
+
+    dates = list_simply_dates()
+    if not dates:
+        st.error("❌ 找不到任何 simply_report 檔案")
+        return
+    date_str = dates[0]
+    st.caption(
+        f"📅 日期鎖定為最新交易日：**{date_str}**（日線：`EMA_TP5 > EMA_TP13 > EMA_TP60`｜週線：`EMA_TP4 > EMA_TP8 > EMA_TP12`）"
+    )
+
+    freshness_label = st.radio(
+        "⏱️ 多頭排列新鮮度",
+        options=[
+            '最新交易日剛轉多頭',
+            '近 3 根 K 棒內轉多頭',
+            '近 5 根 K 棒內轉多頭',
+            '不限日期（所有維持多頭排列）',
+        ],
+        index=1,  # 預設「近 3 根 K 棒內轉多頭」
+        horizontal=True,
+        key='ma_ribbon_tp_bull_freshness',
+    )
+
+    freshness_map = {
+        '最新交易日剛轉多頭': 'latest',
+        '近 3 根 K 棒內轉多頭': '3bars',
+        '近 5 根 K 棒內轉多頭': '5bars',
+        '不限日期（所有維持多頭排列）': 'all',
+    }
+    freshness = freshness_map[freshness_label]
+
     mode = st.radio(
         "📊 顯示模式",
         options=['日線', '週線', '日週交集'],
         index=0,
         horizontal=True,
-        key='ma_ribbon_merged_mode',
+        key='ma_ribbon_tp_bull_mode',
     )
+
+    col_tp_bull = '最近1次TP多頭排列'
     if mode == '日線':
-        render_tab_ma_ribbon('daily', 'daily_ribbon', "🎯 日線 均線TP")
+        _render_tp_bull_single(
+            date_str, 'daily', col_tp_bull, freshness,
+            f'daily_tp_bull_{freshness}',
+            '最近1次TP多頭排列（日）')
     elif mode == '週線':
-        render_tab_ma_ribbon('weekly', 'weekly_ribbon', "🎯 週線 均線TP")
+        _render_tp_bull_single(
+            date_str, 'weekly', col_tp_bull, freshness,
+            f'weekly_tp_bull_{freshness}',
+            '最近1次TP多頭排列（週）')
     else:
-        render_tab_intersection_ribbon()
+        _render_tp_bull_intersection(
+            date_str, col_tp_bull, freshness,
+            f'tp_bull_intersection_{freshness}',
+            '最近1次TP多頭排列')
 
 
 # =========================
@@ -2339,7 +2591,7 @@ def _filter_df_by_dc_freshness(df, col_inflection, period_label, freshness):
     - period_label: 'daily' 或 'weekly'
     - freshness: 'latest' | '3bars' | '5bars' | 'all'
     """
-    s_dt = pd.to_datetime(df[col_inflection], errors='coerce')
+    s_dt = pd.to_datetime(df[col_inflection], format='mixed',errors='coerce')
     valid_mask = s_dt.notna()
 
     if freshness == 'all':
@@ -2348,7 +2600,7 @@ def _filter_df_by_dc_freshness(df, col_inflection, period_label, freshness):
     # 取得該報表的最新 K 棒基準日（優先用「最後日期」欄位最大值，否則用 s_dt 最大值）
     ref_dt = None
     if '最後日期' in df.columns:
-        ref_series = pd.to_datetime(df['最後日期'], errors='coerce').dropna()
+        ref_series = pd.to_datetime(df['最後日期'],format='mixed', errors='coerce').dropna()
         if not ref_series.empty:
             ref_dt = ref_series.max()
     if ref_dt is None and valid_mask.any():
@@ -2359,7 +2611,7 @@ def _filter_df_by_dc_freshness(df, col_inflection, period_label, freshness):
     if freshness == 'latest':
         # 若個股有各自的最後日期，比對各自最後日期；否則比對報表最新基準日
         if '最後日期' in df.columns:
-            stock_last = pd.to_datetime(df['最後日期'], errors='coerce')
+            stock_last = pd.to_datetime(df['最後日期'],format='mixed', errors='coerce')
             cond = valid_mask & (s_dt == stock_last.fillna(ref_dt))
         else:
             cond = valid_mask & (s_dt == ref_dt)
@@ -2378,14 +2630,14 @@ def _render_donchian_single(date_str, period_label, col_inflection,
                             freshness, key_prefix, display_label):
     df = load_simply(date_str, period_label)
     if df is None:
-        st.error(f"❌ 讀不到 simply_report_{date_str}_{period_label}.xlsx")
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_{period_label}.xlsx")
         return
 
     if col_inflection not in df.columns:
         st.warning(f"⚠️ 此檔案缺少欄位：{col_inflection}")
         st.info(
             f"📋 請用新版（含斜率上拐欄位）重新產出 "
-            f"simply_report_{date_str}_{period_label}.xlsx"
+            f"IndexCross_{date_str}_{period_label}.xlsx"
         )
         empty_cols = [c for c in ['代號', '公司名稱', '產業類別', '實收資本額（億）']
                       if c in df.columns]
@@ -2401,7 +2653,7 @@ def _render_donchian_single(date_str, period_label, col_inflection,
         return
 
     st.caption(
-        f"📂 simply_report_{date_str}_{period_label}.xlsx "
+        f"📂 IndexCross_{date_str}_{period_label}.xlsx "
         f"（原始 {len(df)} 檔 → {desc_txt}：**{len(df_filtered)} 檔**）"
     )
 
@@ -2471,7 +2723,7 @@ def _render_donchian_intersection(date_str, col_inflection, freshness,
     df_d = load_simply(date_str, 'daily')
     df_w = load_simply(date_str, 'weekly')
     if df_d is None or df_w is None:
-        st.error(f"❌ 讀不到 simply_report_{date_str}_daily.xlsx 或 _weekly.xlsx")
+        st.error(f"❌ 讀不到 IndexCross_{date_str}_daily.xlsx 或 _weekly.xlsx")
         return
 
     for df_, label, period in [(df_d, '日線', 'daily'),
@@ -2479,7 +2731,7 @@ def _render_donchian_intersection(date_str, col_inflection, freshness,
         if col_inflection not in df_.columns:
             st.error(
                 f"❌ {label}檔案缺少欄位：{col_inflection}\n\n"
-                f"請用新版重新產出 simply_report_{date_str}_{period}.xlsx"
+                f"請用新版重新產出 IndexCross_{date_str}_{period}.xlsx"
             )
             return
 
@@ -2639,7 +2891,7 @@ def build_sidebar():
     if not dates:
         st.sidebar.error("❌ 找不到任何 simply_report 檔案")
         st.sidebar.caption(f"請確認 {OUTPUT_DIR} 內有 "
-                           f"simply_report_YYYYMMDD_daily.xlsx")
+                           f"IndexCross_YYYYMMDD_daily.xlsx")
         return None
 
     date_str = st.sidebar.selectbox(
@@ -2649,8 +2901,8 @@ def build_sidebar():
     )
     st.sidebar.caption(
         f"將讀取：\n"
-        f"- simply_report_{date_str}_daily.xlsx\n"
-        f"- simply_report_{date_str}_weekly.xlsx"
+        f"- IndexCross_{date_str}_daily.xlsx\n"
+        f"- IndexCross_{date_str}_weekly.xlsx"
     )
     st.sidebar.markdown("---")
     st.sidebar.caption(
