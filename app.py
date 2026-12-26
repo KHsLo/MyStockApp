@@ -3062,6 +3062,134 @@ def render_tab_strategy12():
 
 
 # =========================
+# ★ NEW：Tab 17 — 12 策略反相放空總表（含防殺低燈號・停利(回補)/停損(防守)）
+# =========================
+def list_strategy12_short_files():
+    """找出最新的 12策略反相放空總表_*.xlsx"""
+    if not os.path.exists(STRATEGY12_DIR):
+        return []
+    pat = re.compile(r'^12策略反相放空總表_(\d{8}_\d{4})\.xlsx$')
+    files = []
+    for f in os.listdir(STRATEGY12_DIR):
+        m = pat.match(f)
+        if m:
+            files.append((m.group(1), os.path.join(STRATEGY12_DIR, f)))
+    files.sort(key=lambda x: x[0], reverse=True)
+    return files
+
+
+def render_tab_strategy12_short():
+    st.header("🐻 12 策略反相放空總表（含防殺低燈號・停利/停損）")
+
+    files = list_strategy12_short_files()
+    if not files:
+        st.warning(f"⚠️ 在 `{STRATEGY12_DIR}` 找不到 `12策略反相放空總表_*.xlsx`")
+        st.info("請先執行 `screen_12strategies_short_master.py` 產出總表，或確認檔案放在 `STRATEGY12_DIR` 指定的資料夾內。")
+        return
+
+    file_options = {f"{ts}  ({os.path.basename(p)})": p for ts, p in files}
+    sel_file_label = st.selectbox("📂 選擇總表版本", list(file_options.keys()), index=0, key="s12s_file_sel")
+    sel_path = file_options[sel_file_label]
+
+    sheets = load_strategy12_sheets(sel_path)
+    if not sheets:
+        st.error("❌ 讀取 Excel 分頁失敗")
+        return
+
+    sel_sheet = st.selectbox("📑 選擇檢視分頁", sheets, index=0, key="s12s_sheet_sel")
+    df = load_strategy12_sheet_df(sel_path, sel_sheet)
+    if df is None or df.empty:
+        st.warning("🔍 此分頁目前無資料（當下最後一根K棒無符合個股）")
+        return
+
+    if sel_sheet in ("反相邏輯說明", "異常與略過清單"):
+        st.dataframe(_arrow_safe(df), width="stretch", height=_calc_table_height(len(df)))
+        return
+
+    if "防殺低燈號" in df.columns:
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("📊 總檔數", len(df))
+        c2.metric("🟢 結構轉空", int((df["防殺低燈號"] == "🟢 結構轉空").sum()))
+        c3.metric("🟡 警戒超跌", int((df["防殺低燈號"] == "🟡 警戒超跌").sum()))
+        c4.metric("🔴 禁殺低(防軋空)", int((df["防殺低燈號"] == "🔴 禁殺低(防軋空)").sum()))
+
+    fcol1, fcol2, fcol3 = st.columns([2, 1.5, 2])
+    filtered = df.copy()
+
+    with fcol1:
+        if "防殺低燈號" in df.columns:
+            light_opts = ["🟢 結構轉空", "🟡 警戒超跌", "🔴 禁殺低(防軋空)"]
+            present_lights = [x for x in light_opts if x in df["防殺低燈號"].astype(str).unique()]
+            if not present_lights:
+                present_lights = sorted(df["防殺低燈號"].dropna().astype(str).unique().tolist())
+            sel_lights = st.multiselect(
+                "🚦 防殺低燈號篩選",
+                options=present_lights,
+                default=present_lights,
+                key=f"s12s_light_{sel_sheet}",
+            )
+            if sel_lights:
+                filtered = filtered[filtered["防殺低燈號"].astype(str).isin(sel_lights)]
+
+    with fcol2:
+        if "命中反相數" in df.columns:
+            max_hit = int(pd.to_numeric(df["命中反相數"], errors="coerce").max() or 1)
+            min_hit = st.slider(
+                "🎯 最少命中反相數",
+                min_value=1,
+                max_value=max(max_hit, 1),
+                value=1,
+                step=1,
+                key=f"s12s_minhit_{sel_sheet}",
+            )
+            filtered = filtered[pd.to_numeric(filtered["命中反相數"], errors="coerce").fillna(0) >= min_hit]
+
+    with fcol3:
+        kw = st.text_input("🔍 關鍵字搜尋（代號 / 公司 / 產業）", key=f"s12s_kw_{sel_sheet}").strip()
+        if kw:
+            search_cols = [c for c in ["股票代號", "公司名稱", "產業類別", "命中反相清單"] if c in filtered.columns]
+            if search_cols:
+                kw_mask = pd.Series(False, index=filtered.index)
+                for sc in search_cols:
+                    kw_mask |= filtered[sc].astype(str).str.contains(kw, case=False, na=False, regex=False)
+                filtered = filtered[kw_mask]
+
+    st.success(f"✅ 篩選後共 **{len(filtered)}** 檔")
+
+    pin_order = [
+        "股票代號", "公司名稱", "命中反相數", "防殺低燈號", "燈號觸發原因",
+        "收盤價", "建議停利價(回補)", "建議停損價(防守)",
+    ]
+    pin_order = [c for c in pin_order if c in filtered.columns]
+    rest_cols = [c for c in filtered.columns if c not in pin_order]
+    display_df = filtered[pin_order + rest_cols].reset_index(drop=True)
+
+    col_cfg = {}
+    for c in pin_order:
+        if c in ("股票代號", "公司名稱", "防殺低燈號", "燈號觸發原因"):
+            col_cfg[c] = st.column_config.TextColumn(c, pinned=True)
+        else:
+            col_cfg[c] = st.column_config.NumberColumn(c, pinned=True)
+
+    st.dataframe(
+        _arrow_safe(display_df),
+        width="stretch",
+        height=_calc_table_height(len(display_df)),
+        column_config=col_cfg,
+        hide_index=True,
+    )
+
+    csv = display_df.to_csv(index=False).encode("utf-8-sig")
+    st.download_button(
+        "📥 匯出當前篩選結果（CSV）",
+        data=csv,
+        file_name=f"strategy12_short_{sel_sheet}_{datetime.today().strftime('%Y%m%d')}.csv",
+        mime="text/csv",
+        key=f"s12s_dl_{sel_sheet}",
+    )
+
+
+# =========================
 # 主程式
 # =========================
 def main():
@@ -3073,7 +3201,7 @@ def main():
     (tab1, tab2, tab3, tab4,
      tab5, tab6, tab7, tab8,
      tab9, tab10, tab11, tab12,
-     tab13, tab14, tab15, tab16) = st.tabs([
+     tab13, tab14, tab15, tab16, tab17) = st.tabs([
         "🔵 初始日週指標",
         "🎯 3線糾結",
         "🎯 均線TP",
@@ -3090,6 +3218,7 @@ def main():
         "🎯 突破週20MA",
         "🎯 唐奇安通道",
         "🚀 12策略總表",
+        "🐻 反相放空總表",
     ])
     with tab1:
         render_tab_initial_merged()
@@ -3123,6 +3252,8 @@ def main():
         render_tab_donchian()
     with tab16:
         render_tab_strategy12()
+    with tab17:
+        render_tab_strategy12_short()
 
 
 if __name__ == "__main__":
