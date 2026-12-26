@@ -31,7 +31,6 @@ OUTPUT_DIR = CURRENT_DIR
 STRATEGY12_DIR =os.path.dirname(os.path.abspath(__file__))
 
 
-
 # =========================
 # 欄位定義
 # =========================
@@ -3030,7 +3029,7 @@ def render_tab_strategy12():
     st.success(f"✅ 篩選後共 **{len(filtered)}** 檔")
 
     pin_order = [
-        "股票代號", "公司名稱", "命中策略數", "防追高燈號",
+        "股票代號", "公司名稱", "命中策略數", "防追高燈號", "燈號觸發原因",
         "收盤價", "建議停利價", "建議停損價",
     ]
     pin_order = [c for c in pin_order if c in filtered.columns]
@@ -3039,7 +3038,7 @@ def render_tab_strategy12():
 
     col_cfg = {}
     for c in pin_order:
-        if c in ("股票代號", "公司名稱", "防追高燈號"):
+        if c in ("股票代號", "公司名稱", "防追高燈號", "燈號觸發原因"):
             col_cfg[c] = st.column_config.TextColumn(c, pinned=True)
         else:
             col_cfg[c] = st.column_config.NumberColumn(c, pinned=True)
