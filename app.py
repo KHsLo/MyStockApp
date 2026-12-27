@@ -281,6 +281,35 @@ def load_strsi_gold_cross_by_filename(filename):
         return None
 
 
+def list_bb_lower_files(period_label):
+    """
+    列出 OUTPUT_DIR 內所有 bb_lower_YYYYMMDD_{period_label}.xlsx，
+    回傳由新到舊排序的 [(date_str, filename), ...]
+    """
+    if not os.path.exists(OUTPUT_DIR):
+        return []
+    pat = re.compile(rf'^bb_lower_(\d{{8}})_{period_label}\.xlsx$')
+    items = []
+    for f in os.listdir(OUTPUT_DIR):
+        m = pat.match(f)
+        if m:
+            items.append((m.group(1), f))
+    items.sort(key=lambda x: x[0], reverse=True)
+    return items
+
+
+@st.cache_data(show_spinner=False)
+def load_bb_lower_by_filename(filename):
+    """依指定檔名讀取 OUTPUT_DIR 下的 bb_lower xlsx"""
+    path = os.path.join(OUTPUT_DIR, filename)
+    if not os.path.exists(path):
+        return None
+    try:
+        return pd.read_excel(path, sheet_name=0)
+    except Exception:
+        return None
+
+
 # =========================
 # Arrow 相容處理
 # =========================
@@ -4071,6 +4100,413 @@ def render_tab_strsi_gold_cross():
 
 
 # =========================
+# ★ NEW：Tab 13 — TP值BB下軌起漲（bb_lower）
+#   - 讀取 scanner_output/bb_lower_YYYYMMDD_daily/weekly.xlsx
+#   - 支援自由選取檔案、日週交集預設配對當週星期五
+#   - 支援新鮮度（最新 / 近 3 根 / 近 5 根 / 不限）+ 當時K棒顏色 / 資本額 / 成交量倍率 / Mansfield RS 篩選
+# =========================
+def _filter_df_by_bb_lower_freshness(df, col_date, period_label, freshness, date_str):
+    s_dt = pd.to_datetime(df[col_date], format='mixed', errors='coerce')
+    valid_mask = s_dt.notna()
+
+    if freshness == 'all':
+        return df[valid_mask].copy(), "所有歷史突破紀錄"
+
+    ref_dt = pd.to_datetime(date_str, format='%Y%m%d', errors='coerce')
+    if pd.isna(ref_dt) and valid_mask.any():
+        ref_dt = s_dt.max()
+    if pd.isna(ref_dt):
+        return df.iloc[0:0].copy(), "無有效日期基準"
+
+    if freshness == 'latest':
+        cond = valid_mask & (s_dt == ref_dt)
+        return df[cond].copy(), f"最新K棒（{ref_dt.strftime('%Y-%m-%d')}）剛突破"
+
+    n_bars = 3 if freshness == '3bars' else 5
+    cal_days = (n_bars + 2) if period_label == 'daily' else (n_bars * 7)
+    cutoff_dt = ref_dt - timedelta(days=cal_days)
+    cond = valid_mask & (s_dt >= cutoff_dt) & (s_dt <= ref_dt)
+    unit = "交易日" if period_label == 'daily' else "週"
+    return df[cond].copy(), f"近 {n_bars} {unit}內突破（{cutoff_dt.strftime('%Y-%m-%d')} ~ {ref_dt.strftime('%Y-%m-%d')}）"
+
+
+def _build_bb_lower_filters_and_apply(df_in, key_prefix):
+    fcol1, fcol2, fcol3, fcol4, fcol5 = st.columns([1.8, 1.3, 1.2, 1.2, 1.2])
+    out = df_in.copy()
+
+    with fcol1:
+        kw = st.text_input(
+            "🔍 關鍵字（代號 / 公司 / 產業）",
+            key=f"{key_prefix}_kw",
+        ).strip()
+        if kw:
+            search_cols = [c for c in ['代號', '公司名稱', '產業類別'] if c in out.columns]
+            if search_cols:
+                kw_mask = pd.Series(False, index=out.index)
+                for sc in search_cols:
+                    kw_mask |= out[sc].astype(str).str.contains(kw, case=False, na=False, regex=False)
+                out = out[kw_mask]
+
+    with fcol2:
+        if '當時K棒顏色' in out.columns:
+            color_opts = ['紅', '綠']
+            present_colors = [x for x in color_opts if x in out['當時K棒顏色'].astype(str).unique()]
+            if not present_colors:
+                present_colors = sorted(out['當時K棒顏色'].dropna().astype(str).unique().tolist())
+            sel_colors = st.multiselect(
+                "🕯️ 當時K棒顏色",
+                options=present_colors,
+                default=present_colors,
+                key=f"{key_prefix}_k_color",
+            )
+            if sel_colors:
+                out = out[out['當時K棒顏色'].astype(str).isin(sel_colors)]
+
+    with fcol3:
+        if '資本額（億）' in out.columns:
+            min_cap = st.number_input(
+                "資本額（億）下限",
+                min_value=0.0,
+                value=0.0,
+                step=1.0,
+                key=f"{key_prefix}_min_cap",
+            )
+            if min_cap > 0:
+                cap_s = pd.to_numeric(out['資本額（億）'], errors='coerce')
+                out = out[cap_s.notna() & (cap_s >= min_cap)]
+
+    with fcol4:
+        if '成交量倍率' in out.columns:
+            min_vr = st.number_input(
+                "成交量倍率下限",
+                min_value=0.0,
+                value=0.0,
+                step=0.1,
+                key=f"{key_prefix}_min_vr",
+            )
+            if min_vr > 0:
+                vr_s = pd.to_numeric(out['成交量倍率'], errors='coerce')
+                out = out[vr_s.notna() & (vr_s >= min_vr)]
+
+    with fcol5:
+        if 'Mansfield RS' in out.columns:
+            min_mrs = st.number_input(
+                "Mansfield RS 下限",
+                value=-999.0,
+                step=1.0,
+                key=f"{key_prefix}_min_mrs",
+            )
+            if min_mrs > -999.0:
+                mrs_s = pd.to_numeric(out['Mansfield RS'], errors='coerce')
+                out = out[mrs_s.notna() & (mrs_s >= min_mrs)]
+
+    return out
+
+
+def _render_bb_lower_single(filename, date_str, period_label, freshness, key_prefix):
+    df = load_bb_lower_by_filename(filename)
+    if df is None:
+        st.error(f"❌ 讀不到 {filename}")
+        return
+
+    col_date = 'TP大於下軌日期'
+    if col_date not in df.columns:
+        st.warning(f"⚠️ {filename} 缺少欄位：{col_date}")
+        return
+
+    df_filtered, desc_txt = _filter_df_by_bb_lower_freshness(
+        df, col_date, period_label, freshness, date_str
+    )
+
+    if df_filtered.empty:
+        st.warning(f"🔍 此條件下無符合『{desc_txt}』的個股")
+        return
+
+    st.caption(f"📂 {filename}（原始 {len(df)} 檔 → {desc_txt}：**{len(df_filtered)} 檔**）")
+
+    result = _build_bb_lower_filters_and_apply(df_filtered, key_prefix)
+
+    sort_cols = [c for c in [col_date, '成交量倍率', 'Mansfield RS'] if c in result.columns]
+    if sort_cols:
+        result = result.sort_values(
+            sort_cols, ascending=[False] * len(sort_cols), na_position='last'
+        ).reset_index(drop=True)
+
+    st.success(f"✅ 共 **{len(result)}** 檔符合")
+
+    col_order = [
+        '代號', '公司名稱', '產業類別', '資本額（億）', '最新收盤價',
+        'TP大於下軌日期', 'TP數值', '當時K棒顏色', '成交量倍率', 'Mansfield RS',
+    ]
+    col_order = [c for c in col_order if c in result.columns]
+    other_cols = [c for c in result.columns if c not in col_order]
+    display_df = result[col_order + other_cols]
+
+    # 依欄位內容長度給精確像素寬度，不加 pinned=True，避免剩餘欄位被撐滿
+    col_width_map = {
+        '代號': 65,
+        '公司名稱': 95,
+        '產業類別': 115,
+        '資本額（億）': 100,
+        '最新收盤價': 90,
+        'TP大於下軌日期': 135,
+        'TP數值': 80,
+        '當時K棒顏色': 100,
+        '成交量倍率': 95,
+        'Mansfield RS': 110,
+    }
+    col_cfg = {}
+    for c in display_df.columns:
+        w = col_width_map.get(c, 95)
+        if c in ('資本額（億）', '最新收盤價', 'TP數值', '成交量倍率', 'Mansfield RS'):
+            col_cfg[c] = st.column_config.NumberColumn(c, width=w)
+        else:
+            col_cfg[c] = st.column_config.TextColumn(c, width=w)
+
+    st.dataframe(
+        _arrow_safe(display_df),
+        use_container_width=False,
+        height=_calc_table_height(len(display_df)),
+        column_config=col_cfg,
+        hide_index=True,
+    )
+
+    csv = display_df.to_csv(index=False).encode('utf-8-sig')
+    st.download_button(
+        "📥 匯出篩選結果（CSV）",
+        data=csv,
+        file_name=f"{key_prefix}_{date_str}.csv",
+        mime='text/csv',
+        key=f'{key_prefix}_download_csv',
+    )
+
+
+def _render_bb_lower_intersection(daily_filename, daily_date, weekly_filename, weekly_date, freshness, key_prefix):
+    df_d = load_bb_lower_by_filename(daily_filename)
+    df_w = load_bb_lower_by_filename(weekly_filename)
+    if df_d is None or df_w is None:
+        st.error(f"❌ 讀不到 {daily_filename} 或 {weekly_filename}")
+        return
+
+    col_date = 'TP大於下軌日期'
+    for df_, label, fname in [(df_d, '日線', daily_filename), (df_w, '週線', weekly_filename)]:
+        if col_date not in df_.columns:
+            st.error(f"❌ {label}檔案（{fname}）缺少欄位：{col_date}")
+            return
+
+    df_d_f, desc_d = _filter_df_by_bb_lower_freshness(df_d, col_date, 'daily', freshness, daily_date)
+    df_w_f, desc_w = _filter_df_by_bb_lower_freshness(df_w, col_date, 'weekly', freshness, weekly_date)
+
+    codes_d = set(df_d_f['代號'].astype(str))
+    codes_w = set(df_w_f['代號'].astype(str))
+    common = codes_d & codes_w
+
+    st.caption(
+        f"📂 日線（{desc_d}）：**{len(codes_d)}** 檔"
+        f" | 週線（{desc_w}）：**{len(codes_w)}** 檔"
+        f" | 交集：**{len(common)}** 檔"
+    )
+
+    if not common:
+        st.warning("🔍 查無日週 TP值BB下軌起漲交集")
+        return
+
+    st.success(f"✅ 日週 TP值BB下軌起漲共振 **{len(common)} 檔**")
+
+    result = df_d_f[df_d_f['代號'].astype(str).isin(common)].copy()
+    result = result.rename(columns={
+        col_date: '日_突破下軌日期',
+        'TP數值': '日_TP數值',
+        '當時K棒顏色': '日_K棒顏色',
+        '成交量倍率': '日_成交量倍率',
+        'Mansfield RS': '日_Mansfield RS',
+    })
+
+    w_indexed = df_w_f.set_index(df_w_f['代號'].astype(str))
+    result['週_突破下軌日期'] = result['代號'].astype(str).map(w_indexed[col_date].to_dict())
+    if 'TP數值' in w_indexed.columns:
+        result['週_TP數值'] = result['代號'].astype(str).map(w_indexed['TP數值'].to_dict())
+    if '當時K棒顏色' in w_indexed.columns:
+        result['週_K棒顏色'] = result['代號'].astype(str).map(w_indexed['當時K棒顏色'].to_dict())
+    if '成交量倍率' in w_indexed.columns:
+        result['週_成交量倍率'] = result['代號'].astype(str).map(w_indexed['成交量倍率'].to_dict())
+    if 'Mansfield RS' in w_indexed.columns:
+        result['週_Mansfield RS'] = result['代號'].astype(str).map(w_indexed['Mansfield RS'].to_dict())
+
+    front_cols = [
+        '代號', '公司名稱', '產業類別', '資本額（億）', '最新收盤價',
+        '日_突破下軌日期', '週_突破下軌日期',
+        '日_TP數值', '週_TP數值',
+        '日_K棒顏色', '週_K棒顏色',
+        '日_成交量倍率', '週_成交量倍率',
+        '日_Mansfield RS', '週_Mansfield RS',
+    ]
+    front_cols = [c for c in front_cols if c in result.columns]
+    rest_cols = [c for c in result.columns if c not in front_cols]
+    result = result[front_cols + rest_cols]
+
+    sort_cols = [c for c in ['日_突破下軌日期', '日_成交量倍率'] if c in result.columns]
+    if sort_cols:
+        result = result.sort_values(
+            sort_cols, ascending=[False] * len(sort_cols), na_position='last'
+        ).reset_index(drop=True)
+
+    col_width_map = {
+        '代號': 65,
+        '公司名稱': 95,
+        '產業類別': 115,
+        '資本額（億）': 100,
+        '最新收盤價': 90,
+        '日_突破下軌日期': 125,
+        '週_突破下軌日期': 125,
+        '日_TP數值': 90,
+        '週_TP數值': 90,
+        '日_K棒顏色': 95,
+        '週_K棒顏色': 95,
+        '日_成交量倍率': 115,
+        '週_成交量倍率': 115,
+        '日_Mansfield RS': 120,
+        '週_Mansfield RS': 120,
+    }
+    col_cfg = {}
+    for c in result.columns:
+        w = col_width_map.get(c, 95)
+        if c in ('資本額（億）', '最新收盤價', '日_TP數值', '週_TP數值',
+                 '日_成交量倍率', '週_成交量倍率', '日_Mansfield RS', '週_Mansfield RS'):
+            col_cfg[c] = st.column_config.NumberColumn(c, width=w)
+        else:
+            col_cfg[c] = st.column_config.TextColumn(c, width=w)
+
+    st.dataframe(
+        _arrow_safe(result),
+        use_container_width=False,
+        height=_calc_table_height(len(result)),
+        column_config=col_cfg,
+        hide_index=True,
+    )
+
+    csv = result.to_csv(index=False).encode('utf-8-sig')
+    st.download_button(
+        "📥 匯出交集結果（CSV）",
+        data=csv,
+        file_name=f"{key_prefix}_{daily_date}_{weekly_date}.csv",
+        mime='text/csv',
+        key=f'{key_prefix}_download_csv',
+    )
+
+
+def render_tab_bb_lower():
+    st.header("📈 TP值BB下軌起漲（bb_lower）")
+
+    daily_items = list_bb_lower_files('daily')
+    weekly_items = list_bb_lower_files('weekly')
+
+    if not daily_items and not weekly_items:
+        st.error(f"❌ 在 `{OUTPUT_DIR}` 找不到任何 `bb_lower_YYYYMMDD_daily/weekly.xlsx` 檔案")
+        return
+
+    daily_labels = [f for _, f in daily_items]
+    weekly_labels = [f for _, f in weekly_items]
+
+    default_daily_idx = 0
+    default_weekly_idx = 0
+    if daily_items and weekly_items:
+        latest_daily_date = daily_items[0][0]
+        target_friday = _get_week_friday_str(latest_daily_date)
+        expected_weekly_name = f"bb_lower_{target_friday}_weekly.xlsx"
+        if expected_weekly_name in weekly_labels:
+            default_weekly_idx = weekly_labels.index(expected_weekly_name)
+
+    freshness_label = st.radio(
+        "⏱️ 突破新鮮度",
+        options=[
+            '最新交易日剛突破',
+            '近 3 根 K 棒內突破',
+            '近 5 根 K 棒內突破',
+            '不限日期（所有突破紀錄）',
+        ],
+        index=1,  # 預設「近 3 根 K 棒內突破」
+        horizontal=True,
+        key='bb_lower_freshness',
+    )
+    freshness_map = {
+        '最新交易日剛突破': 'latest',
+        '近 3 根 K 棒內突破': '3bars',
+        '近 5 根 K 棒內突破': '5bars',
+        '不限日期（所有突破紀錄）': 'all',
+    }
+    freshness = freshness_map[freshness_label]
+
+    mode = st.radio(
+        "📊 顯示模式",
+        options=['日線', '週線', '日週交集'],
+        index=0,
+        horizontal=True,
+        key='bb_lower_mode',
+    )
+
+    st.caption("條件：前 1 根 K 棒 TP < 布林下軌，且當根 K 棒 TP > 布林下軌（weekly 預設配對 daily 當週星期五）")
+
+    if mode == '日線':
+        if not daily_items:
+            st.error(f"❌ 在 `{OUTPUT_DIR}` 找不到任何 `bb_lower_YYYYMMDD_daily.xlsx` 檔案")
+            return
+        sel_daily_file = st.selectbox(
+            "📂 選擇日線檔案（daily）",
+            options=daily_labels,
+            index=default_daily_idx,
+            key='bb_lower_sel_daily',
+        )
+        sel_daily_date = daily_items[daily_labels.index(sel_daily_file)][0]
+        _render_bb_lower_single(sel_daily_file, sel_daily_date, 'daily', freshness, f'daily_bb_lower_{freshness}')
+
+    elif mode == '週線':
+        if not weekly_items:
+            st.error(f"❌ 在 `{OUTPUT_DIR}` 找不到任何 `bb_lower_YYYYMMDD_weekly.xlsx` 檔案")
+            return
+        sel_weekly_file = st.selectbox(
+            "📂 選擇週線檔案（weekly）",
+            options=weekly_labels,
+            index=default_weekly_idx,
+            key='bb_lower_sel_weekly',
+        )
+        sel_weekly_date = weekly_items[weekly_labels.index(sel_weekly_file)][0]
+        _render_bb_lower_single(sel_weekly_file, sel_weekly_date, 'weekly', freshness, f'weekly_bb_lower_{freshness}')
+
+    else:
+        if not daily_items or not weekly_items:
+            st.error("❌ 需要同時有 daily 與 weekly 的 bb_lower 檔案才能進行交集")
+            return
+        scol1, scol2 = st.columns(2)
+        with scol1:
+            sel_daily_file = st.selectbox(
+                "📂 選擇日線檔案（daily）",
+                options=daily_labels,
+                index=default_daily_idx,
+                key='bb_lower_inter_sel_daily',
+            )
+        sel_daily_date = daily_items[daily_labels.index(sel_daily_file)][0]
+        target_friday = _get_week_friday_str(sel_daily_date)
+        expected_weekly_name = f"bb_lower_{target_friday}_weekly.xlsx"
+        inter_weekly_idx = weekly_labels.index(expected_weekly_name) if expected_weekly_name in weekly_labels else default_weekly_idx
+
+        with scol2:
+            sel_weekly_file = st.selectbox(
+                "📂 選擇週線檔案（weekly）",
+                options=weekly_labels,
+                index=inter_weekly_idx,
+                key='bb_lower_inter_sel_weekly',
+            )
+        sel_weekly_date = weekly_items[weekly_labels.index(sel_weekly_file)][0]
+        _render_bb_lower_intersection(
+            sel_daily_file, sel_daily_date,
+            sel_weekly_file, sel_weekly_date,
+            freshness,
+            f'intersection_bb_lower_{freshness}',
+        )
+
+
+# =========================
 # 主程式
 # =========================
 def main():
@@ -4081,7 +4517,7 @@ def main():
 
     (tab1, tab2, tab3, tab4,
      tab5, tab6, tab7, tab8,
-     tab9, tab10, tab11, tab12) = st.tabs([
+     tab9, tab10, tab11, tab12, tab13) = st.tabs([
         "🔵 初始日週指標",
         "🎯 3線糾結",
         "🎯 均線TP",
@@ -4094,6 +4530,7 @@ def main():
         "🐻 反相放空總表",
         "📈 突破下降壓力線",
         "✨ stochRSI金叉",
+        "📈 TP值BB下軌起漲",
     ])
     with tab1:
         render_tab_initial_merged()
@@ -4119,6 +4556,8 @@ def main():
         render_tab_breakout_20ma()
     with tab12:
         render_tab_strsi_gold_cross()
+    with tab13:
+        render_tab_bb_lower()
 
 
 if __name__ == "__main__":
