@@ -3569,11 +3569,17 @@ def _render_downtrend_intersection(daily_path, daily_file, daily_date,
 
     result = df_d[df_d['代號'].astype(str).isin(common)].copy()
     result = result.rename(columns={
-        '總分': '日_總分', '評級': '日_評級', 'D_start突破日': '日_突破日',
+        '總分': '日_總分', '評級': '日_評級',
+        '防追高燈號': '日_防追高燈號', '燈號觸發原因': '日_燈號原因',
+        '過熱警示': '日_過熱警示',
+        'D_start突破日': '日_突破日',
         'CCI': '日_CCI', 'VolMA5大於20': '日_VolMA5>20', '量比5': '日_量比5',
     })
     w_idx = df_w.set_index(df_w['代號'].astype(str))
-    for src, dst in [('總分', '週_總分'), ('評級', '週_評級'), ('D_start突破日', '週_突破日'),
+    for src, dst in [('總分', '週_總分'), ('評級', '週_評級'),
+                     ('防追高燈號', '週_防追高燈號'), ('燈號觸發原因', '週_燈號原因'),
+                     ('過熱警示', '週_過熱警示'),
+                     ('D_start突破日', '週_突破日'),
                      ('CCI', '週_CCI'), ('VolMA5大於20', '週_VolMA5>20'), ('量比5', '週_量比5')]:
         if src in w_idx.columns:
             result[dst] = result['代號'].astype(str).map(w_idx[src].to_dict())
@@ -3585,8 +3591,16 @@ def _render_downtrend_intersection(daily_path, daily_file, daily_date,
         ) / 2.0
         result = result.sort_values('日週平均總分', ascending=False, na_position='last').reset_index(drop=True)
 
-    front = ['代號', '公司名稱', '日週平均總分', '日_總分', '週_總分', '日_評級', '週_評級',
-             '日_突破日', '週_突破日', '日_CCI', '週_CCI', '日_VolMA5>20', '週_VolMA5>20', '過熱警示']
+    front = [
+        '代號', '公司名稱', '日週平均總分',
+        '日_總分', '週_總分', '日_評級', '週_評級',
+        '日_防追高燈號', '週_防追高燈號',
+        '日_燈號原因', '週_燈號原因',
+        '日_突破日', '週_突破日',
+        '日_CCI', '週_CCI',
+        '日_VolMA5>20', '週_VolMA5>20',
+        '日_過熱警示', '週_過熱警示',
+    ]
     front = [c for c in front if c in result.columns]
     result = result[front]
 
