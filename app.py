@@ -26,12 +26,42 @@ import streamlit as st
 from datetime import datetime, timedelta
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-# 直接把根目錄當作讀取區，不再往內尋找 scanner_output 資料夾
-OUTPUT_DIR = CURRENT_DIR
-STRATEGY12_DIR = CURRENT_DIR
-# ★ NEW：多因子評分掃描器輸出資料夾（雲端版統一讀取根目錄）
-DOWNTREND_BO_DIR = CURRENT_DIR
-TP_BB_MF_DIR = CURRENT_DIR
+ROOT_DIR = os.path.dirname(CURRENT_DIR)
+# 存放所有日期資料夾（例如 20261230/、20261229/）的母資料夾
+# 若你的日期資料夾直接跟 app.py 同層，把下面改成 BASE_OUTPUT_DIR = CURRENT_DIR 即可
+BASE_OUTPUT_DIR = os.path.join(ROOT_DIR, "scanner_output")
+
+# 舊版相容常數（先指向母資料夾，實際讀取時會透過 get_active_data_dir() 切換到日期子資料夾）
+OUTPUT_DIR = BASE_OUTPUT_DIR
+STRATEGY12_DIR = BASE_OUTPUT_DIR
+DOWNTREND_BO_DIR = BASE_OUTPUT_DIR
+TP_BB_MF_DIR = BASE_OUTPUT_DIR
+
+
+def list_date_folders():
+    """掃描 BASE_OUTPUT_DIR 下所有 8 位數日期資料夾（如 20261230），由新到舊排序"""
+    if not os.path.exists(BASE_OUTPUT_DIR):
+        return []
+    pat = re.compile(r'^\d{8}$')
+    folders = [
+        d for d in os.listdir(BASE_OUTPUT_DIR)
+        if pat.match(d) and os.path.isdir(os.path.join(BASE_OUTPUT_DIR, d))
+    ]
+    folders.sort(reverse=True)
+    return folders
+
+
+def get_active_data_dir():
+    """取得側邊欄目前選中的日期資料夾完整路徑；若尚未建立任何日期資料夾則退回母資料夾"""
+    sel_folder = st.session_state.get('selected_date_folder')
+    if sel_folder:
+        candidate = os.path.join(BASE_OUTPUT_DIR, sel_folder)
+        if os.path.isdir(candidate):
+            return candidate
+    folders = list_date_folders()
+    if folders:
+        return os.path.join(BASE_OUTPUT_DIR, folders[0])
+    return BASE_OUTPUT_DIR
 
 
 # =========================
@@ -164,11 +194,11 @@ def get_numeric_fields(period_label):
 # =========================
 def list_simply_dates():
     """列出所有 available 的日期（YYYYMMDD）"""
-    if not os.path.exists(OUTPUT_DIR):
+    if not os.path.exists(get_active_data_dir()):
         return []
     pat = re.compile(r'^IndexCross_(\d{8})_daily\.xlsx$')
     dates = set()
-    for f in os.listdir(OUTPUT_DIR):
+    for f in os.listdir(get_active_data_dir()):
         m = pat.match(f)
         if m:
             dates.add(m.group(1))
@@ -177,7 +207,7 @@ def list_simply_dates():
 
 @st.cache_data(show_spinner=False)
 def load_simply(date_str, period_label):
-    path = os.path.join(OUTPUT_DIR, f"IndexCross_{date_str}_{period_label}.xlsx")
+    path = os.path.join(get_active_data_dir(), f"IndexCross_{date_str}_{period_label}.xlsx")
     if not os.path.exists(path):
         return None
     try:
@@ -188,11 +218,11 @@ def load_simply(date_str, period_label):
 
 def list_tp_cross_dates():
     """列出所有 available 的 TP_cross 日期（YYYYMMDD）"""
-    if not os.path.exists(OUTPUT_DIR):
+    if not os.path.exists(get_active_data_dir()):
         return []
     pat = re.compile(r'^TP_cross_(\d{8})_daily\.xlsx$')
     dates = set()
-    for f in os.listdir(OUTPUT_DIR):
+    for f in os.listdir(get_active_data_dir()):
         m = pat.match(f)
         if m:
             dates.add(m.group(1))
@@ -202,7 +232,7 @@ def list_tp_cross_dates():
 @st.cache_data(show_spinner=False)
 def load_tp_cross(date_str, period_label):
     """讀取 TP_cross_YYYYMMDD_daily.xlsx 或 _weekly.xlsx"""
-    path = os.path.join(OUTPUT_DIR, f"TP_cross_{date_str}_{period_label}.xlsx")
+    path = os.path.join(get_active_data_dir(), f"TP_cross_{date_str}_{period_label}.xlsx")
     if not os.path.exists(path):
         return None
     try:
@@ -227,8 +257,9 @@ def _get_week_friday_str(date_str):
 
 
 def _get_downtrend_search_dirs():
+    active = get_active_data_dir()
     dirs = []
-    for d in [DOWNTREND_BO_DIR, OUTPUT_DIR]:
+    for d in [active, BASE_OUTPUT_DIR]:
         if os.path.exists(d) and d not in dirs:
             dirs.append(d)
     return dirs
@@ -261,14 +292,15 @@ def load_downtrend_sheet(full_path, sheet_name=0):
 
 def list_strsi_gold_cross_files(period_label):
     """
-    列出 OUTPUT_DIR 內所有 stRSI_gold_cross_YYYYMMDD_{period_label}.xlsx，
+    列出目前日期資料夾內所有 stRSI_gold_cross_YYYYMMDD_{period_label}.xlsx，
     回傳由新到舊排序的 [(date_str, filename), ...]
     """
-    if not os.path.exists(OUTPUT_DIR):
+    active_dir = get_active_data_dir()
+    if not os.path.exists(active_dir):
         return []
     pat = re.compile(rf'^stRSI_gold_cross_(\d{{8}})_{period_label}\.xlsx$')
     items = []
-    for f in os.listdir(OUTPUT_DIR):
+    for f in os.listdir(active_dir):
         m = pat.match(f)
         if m:
             items.append((m.group(1), f))
@@ -277,20 +309,25 @@ def list_strsi_gold_cross_files(period_label):
 
 
 @st.cache_data(show_spinner=False)
-def load_strsi_gold_cross_by_filename(filename):
-    """依指定檔名讀取 OUTPUT_DIR 下的 stRSI_gold_cross xlsx"""
-    path = os.path.join(OUTPUT_DIR, filename)
-    if not os.path.exists(path):
+def _load_strsi_gold_cross_cached(full_path):
+    if not os.path.exists(full_path):
         return None
     try:
-        return pd.read_excel(path, sheet_name=0)
+        return pd.read_excel(full_path, sheet_name=0)
     except Exception:
         return None
 
 
+def load_strsi_gold_cross_by_filename(filename):
+    """依指定檔名讀取目前日期資料夾下的 stRSI_gold_cross xlsx"""
+    path = os.path.join(get_active_data_dir(), filename)
+    return _load_strsi_gold_cross_cached(path)
+
+
 def _get_tp_bb_search_dirs():
+    active = get_active_data_dir()
     dirs = []
-    for d in [TP_BB_MF_DIR, OUTPUT_DIR]:
+    for d in [active, BASE_OUTPUT_DIR]:
         if os.path.exists(d) and d not in dirs:
             dirs.append(d)
     return dirs
@@ -3100,10 +3137,28 @@ def render_tab_donchian():
 def build_sidebar():
     st.sidebar.markdown("### ⚙️ 全域設定")
 
+    # 優先選擇 YYYYMMDD 日期資料夾
+    date_folders = list_date_folders()
+    if date_folders:
+        sel_folder = st.sidebar.selectbox(
+            "📁 選擇資料日期資料夾",
+            date_folders,
+            index=0,  # 預設最新日期資料夾，例如 20261230
+            key='selected_date_folder',
+        )
+        # 偵測日期資料夾切換時自動清除快取，避免讀到前一個資料夾的同名檔案
+        if st.session_state.get('_last_date_folder') != sel_folder:
+            st.session_state['_last_date_folder'] = sel_folder
+            st.cache_data.clear()
+        active_dir = os.path.join(BASE_OUTPUT_DIR, sel_folder)
+        st.sidebar.caption(f"目前讀取目錄：`{active_dir}`")
+    else:
+        st.sidebar.warning(f"⚠️ 在 `{BASE_OUTPUT_DIR}` 尚未找到 `YYYYMMDD` 日期資料夾，將改讀母目錄。")
+
     dates = list_simply_dates()
     if not dates:
-        st.sidebar.error("❌ 找不到任何 simply_report 檔案")
-        st.sidebar.caption(f"請確認 {OUTPUT_DIR} 內有 "
+        st.sidebar.error("❌ 找不到任何 IndexCross 檔案")
+        st.sidebar.caption(f"請確認 `{get_active_data_dir()}` 內有 "
                            f"IndexCross_YYYYMMDD_daily.xlsx")
         return None
 
@@ -3133,14 +3188,14 @@ def build_sidebar():
 # =========================
 def list_strategy12_files():
     """找出最新的 12策略終極選股總表_*.xlsx"""
-    if not os.path.exists(STRATEGY12_DIR):
+    if not os.path.exists(get_active_data_dir()):
         return []
     pat = re.compile(r'^12策略終極選股總表_(\d{8}_\d{4})\.xlsx$')
     files = []
-    for f in os.listdir(STRATEGY12_DIR):
+    for f in os.listdir(get_active_data_dir()):
         m = pat.match(f)
         if m:
-            files.append((m.group(1), os.path.join(STRATEGY12_DIR, f)))
+            files.append((m.group(1), os.path.join(get_active_data_dir(), f)))
     files.sort(key=lambda x: x[0], reverse=True)
     return files
 
@@ -3278,14 +3333,14 @@ def render_tab_strategy12():
 # =========================
 def list_strategy12_short_files():
     """找出最新的 12策略反相放空總表_*.xlsx"""
-    if not os.path.exists(STRATEGY12_DIR):
+    if not os.path.exists(get_active_data_dir()):
         return []
     pat = re.compile(r'^12策略反相放空總表_(\d{8}_\d{4})\.xlsx$')
     files = []
-    for f in os.listdir(STRATEGY12_DIR):
+    for f in os.listdir(get_active_data_dir()):
         m = pat.match(f)
         if m:
-            files.append((m.group(1), os.path.join(STRATEGY12_DIR, f)))
+            files.append((m.group(1), os.path.join(get_active_data_dir(), f)))
     files.sort(key=lambda x: x[0], reverse=True)
     return files
 
