@@ -26,10 +26,8 @@ import streamlit as st
 from datetime import datetime, timedelta
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.dirname(CURRENT_DIR)
-# 存放所有日期資料夾（例如 20261230/、20261229/）的母資料夾
-# 若你的日期資料夾直接跟 app.py 同層，把下面改成 BASE_OUTPUT_DIR = CURRENT_DIR 即可
-BASE_OUTPUT_DIR = os.path.join(ROOT_DIR, "scanner_output")
+# 雲端版：直接把 app.py 所在的根目錄當作母資料夾（底下放 20261230/ 等日期資料夾）
+BASE_OUTPUT_DIR = CURRENT_DIR
 
 # 舊版相容常數（先指向母資料夾，實際讀取時會透過 get_active_data_dir() 切換到日期子資料夾）
 OUTPUT_DIR = BASE_OUTPUT_DIR
