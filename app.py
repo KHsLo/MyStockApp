@@ -28,7 +28,10 @@ from datetime import datetime, timedelta
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 # 直接把根目錄當作讀取區，不再往內尋找 scanner_output 資料夾
 OUTPUT_DIR = CURRENT_DIR
-STRATEGY12_DIR =os.path.dirname(os.path.abspath(__file__))
+STRATEGY12_DIR = CURRENT_DIR
+# ★ NEW：多因子評分掃描器輸出資料夾（雲端版統一讀取根目錄）
+DOWNTREND_BO_DIR = CURRENT_DIR
+TP_BB_MF_DIR = CURRENT_DIR
 
 
 # =========================
