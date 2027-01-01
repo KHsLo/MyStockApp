@@ -3170,6 +3170,22 @@ def build_sidebar():
         f"- IndexCross_{date_str}_daily.xlsx\n"
         f"- IndexCross_{date_str}_weekly.xlsx"
     )
+    # ★ NEW：單獨開啟目前日期資料夾內的其他 .xlsx 檔案
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("### 📄 檢視其他 xlsx 檔案")
+    active_dir = get_active_data_dir()
+    all_xlsx = []
+    if os.path.isdir(active_dir):
+        all_xlsx = sorted(
+            [f for f in os.listdir(active_dir) if f.lower().endswith('.xlsx')]
+        )
+    st.sidebar.selectbox(
+        "選擇要單獨開啟的檔案",
+        options=["（不開啟，顯示預設分頁）"] + all_xlsx,
+        index=0,
+        key='sidebar_preview_xlsx',
+    )
+
     st.sidebar.markdown("---")
     st.sidebar.caption(
         "💡 操作流程：\n"
@@ -3294,8 +3310,8 @@ def render_tab_strategy12():
     st.success(f"✅ 篩選後共 **{len(filtered)}** 檔")
 
     pin_order = [
-        "股票代號", "公司名稱", "命中策略數", "防追高燈號", "燈號觸發原因",
-        "收盤價", "建議停利價", "建議停損價",
+        "股票代號", "公司名稱", "命中策略數", "日成交量", "日成交量燈號",
+        "防追高燈號", "燈號觸發原因", "收盤價", "建議停利價", "建議停損價",
     ]
     pin_order = [c for c in pin_order if c in filtered.columns]
     rest_cols = [c for c in filtered.columns if c not in pin_order]
@@ -3303,7 +3319,7 @@ def render_tab_strategy12():
 
     col_cfg = {}
     for c in pin_order:
-        if c in ("股票代號", "公司名稱", "防追高燈號", "燈號觸發原因"):
+        if c in ("股票代號", "公司名稱", "日成交量燈號", "防追高燈號", "燈號觸發原因"):
             col_cfg[c] = st.column_config.TextColumn(c, pinned=True)
         else:
             col_cfg[c] = st.column_config.NumberColumn(c, pinned=True)
@@ -3398,15 +3414,20 @@ def render_tab_strategy12_short():
 
     with fcol2:
         if "命中反相數" in df.columns:
-            max_hit = int(pd.to_numeric(df["命中反相數"], errors="coerce").max() or 1)
-            min_hit = st.slider(
-                "🎯 最少命中反相數",
-                min_value=1,
-                max_value=max(max_hit, 1),
-                value=1,
-                step=1,
-                key=f"s12s_minhit_{sel_sheet}",
-            )
+            max_hit_raw = pd.to_numeric(df["命中反相數"], errors="coerce").max()
+            max_hit = int(max_hit_raw) if pd.notna(max_hit_raw) and max_hit_raw >= 1 else 1
+            if max_hit > 1:
+                min_hit = st.slider(
+                    "🎯 最少命中反相數",
+                    min_value=1,
+                    max_value=max_hit,
+                    value=1,
+                    step=1,
+                    key=f"s12s_minhit_{sel_sheet}",
+                )
+            else:
+                min_hit = 1
+                st.caption("🎯 最少命中反相數：固定 ≥ 1（目前最高僅 1）")
             filtered = filtered[pd.to_numeric(filtered["命中反相數"], errors="coerce").fillna(0) >= min_hit]
 
     with fcol3:
@@ -3422,8 +3443,8 @@ def render_tab_strategy12_short():
     st.success(f"✅ 篩選後共 **{len(filtered)}** 檔")
 
     pin_order = [
-        "股票代號", "公司名稱", "命中反相數", "防殺低燈號", "燈號觸發原因",
-        "收盤價", "建議停利價(回補)", "建議停損價(防守)",
+        "股票代號", "公司名稱", "命中反相數", "日成交量", "日成交量燈號",
+        "防殺低燈號", "燈號觸發原因", "收盤價", "建議停利價(回補)", "建議停損價(防守)",
     ]
     pin_order = [c for c in pin_order if c in filtered.columns]
     rest_cols = [c for c in filtered.columns if c not in pin_order]
@@ -3431,7 +3452,7 @@ def render_tab_strategy12_short():
 
     col_cfg = {}
     for c in pin_order:
-        if c in ("股票代號", "公司名稱", "防殺低燈號", "燈號觸發原因"):
+        if c in ("股票代號", "公司名稱", "日成交量燈號", "防殺低燈號", "燈號觸發原因"):
             col_cfg[c] = st.column_config.TextColumn(c, pinned=True)
         else:
             col_cfg[c] = st.column_config.NumberColumn(c, pinned=True)
@@ -4395,11 +4416,64 @@ def render_tab_bb_lower():
 # =========================
 # 主程式
 # =========================
+def render_sidebar_xlsx_preview(filename):
+    """在主畫面單獨預覽側邊欄選取的 .xlsx 檔案（支援多工作表切換、關鍵字搜尋與匯出 CSV）"""
+    active_dir = get_active_data_dir()
+    full_path = os.path.join(active_dir, filename)
+    st.subheader(f"📄 單獨檢視：{filename}")
+    st.caption(f"📂 檔案路徑：`{full_path}`（將左側「選擇要單獨開啟的檔案」改回「不開啟，顯示預設分頁」即可回到原本 Tab）")
+
+    if not os.path.exists(full_path):
+        st.error(f"❌ 找不到檔案：{full_path}")
+        return
+
+    sheets = load_strategy12_sheets(full_path)
+    if not sheets:
+        st.error("❌ 讀取 Excel 分頁失敗")
+        return
+
+    sel_sheet = st.selectbox("📑 選擇工作表", sheets, index=0, key=f"preview_sheet_{filename}")
+    df = load_strategy12_sheet_df(full_path, sel_sheet)
+    if df is None or df.empty:
+        st.warning("🔍 此工作表目前無資料")
+        return
+
+    kw = st.text_input("🔍 關鍵字搜尋（搜尋全表欄位）", key=f"preview_kw_{filename}_{sel_sheet}").strip()
+    view_df = df.copy()
+    if kw:
+        mask = view_df.astype(str).apply(
+            lambda col: col.str.contains(kw, case=False, na=False, regex=False)
+        ).any(axis=1)
+        view_df = view_df[mask]
+
+    st.success(f"✅ 共 **{len(view_df)}** 筆資料（原始 {len(df)} 筆）")
+    st.dataframe(
+        _arrow_safe(view_df),
+        width="stretch",
+        height=_calc_table_height(len(view_df)),
+        hide_index=True,
+    )
+
+    csv = view_df.to_csv(index=False).encode("utf-8-sig")
+    st.download_button(
+        "📥 匯出目前檢視內容（CSV）",
+        data=csv,
+        file_name=f"{os.path.splitext(filename)[0]}_{sel_sheet}.csv",
+        mime="text/csv",
+        key=f"preview_dl_{filename}_{sel_sheet}",
+    )
+
+
 def main():
     st.set_page_config(page_title="股票篩選器", layout="wide")
     st.title("📈 simply_report 股票篩選器")
 
     build_sidebar()
+
+    preview_xlsx = st.session_state.get('sidebar_preview_xlsx')
+    if preview_xlsx and preview_xlsx != "（不開啟，顯示預設分頁）":
+        render_sidebar_xlsx_preview(preview_xlsx)
+        return
 
     (tab1, tab2, tab3, tab4,
      tab5, tab6, tab7, tab8,
