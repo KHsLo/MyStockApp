@@ -451,6 +451,19 @@ def _apply_chart_links(df, column_config=None, default_type="daily"):
             link_kwargs["width"] = width
         cfg[col] = st.column_config.LinkColumn(**link_kwargs)
 
+    # ★ NEW：在最左側（第 1 欄）動態插入「個股資訊」連結欄位（https://toalpha.tw/stock/xxxx）
+    if "個股資訊" in out.columns:
+        out = out.drop(columns=["個股資訊"])
+    info_links = [f"https://toalpha.tw/stock/{c4}" if c4 else "" for c4 in ref_codes]
+    out.insert(0, "個股資訊", info_links)
+    cfg["個股資訊"] = st.column_config.LinkColumn(
+        label="個股資訊",
+        help="點擊前往 ToAlpha 查看個股資訊",
+        display_text="個股資訊",
+        pinned=True,
+        width=85,
+    )
+
     return out, cfg
 
 def _show_df(df, column_config=None, default_type="daily", **kwargs):
@@ -3397,24 +3410,64 @@ def render_tab_strategy12():
                     kw_mask |= filtered[sc].astype(str).str.contains(kw, case=False, na=False, regex=False)
                 filtered = filtered[kw_mask]
 
+    # ★ NEW：成交量燈號篩選（日成交量燈號 / 週成交量燈號）
+    vcol1, vcol2 = st.columns(2)
+    with vcol1:
+        if "日成交量燈號" in df.columns:
+            d_vol_opts = sorted(df["日成交量燈號"].dropna().astype(str).unique().tolist())
+            sel_d_vols = st.multiselect(
+                "📊 日成交量燈號篩選",
+                options=d_vol_opts,
+                default=d_vol_opts,
+                key=f"s12_dvol_{sel_sheet}",
+            )
+            if sel_d_vols:
+                filtered = filtered[filtered["日成交量燈號"].astype(str).isin(sel_d_vols)]
+    with vcol2:
+        if "週成交量燈號" in df.columns:
+            w_vol_opts = sorted(df["週成交量燈號"].dropna().astype(str).unique().tolist())
+            sel_w_vols = st.multiselect(
+                "📊 週成交量燈號篩選",
+                options=w_vol_opts,
+                default=w_vol_opts,
+                key=f"s12_wvol_{sel_sheet}",
+            )
+            if sel_w_vols:
+                filtered = filtered[filtered["週成交量燈號"].astype(str).isin(sel_w_vols)]
+
     st.success(f"✅ 篩選後共 **{len(filtered)}** 檔")
 
-    pin_order = [
-        "股票代號", "公司名稱", "命中策略數",
-        "日成交量", "週成交量",
-        "日成交量燈號", "週成交量燈號",
-        "防追高燈號", "燈號觸發原因", "收盤價", "建議停利價", "建議停損價",
+    # 完整指定顯示順序
+    desired_order = [
+        "股票代號", "公司名稱", "資本額(億)", "產業類別", "最後日期",
+        "收盤價", "建議停利價", "建議停損價",
+        "命中策略數", "命中策略清單",
+        "日成交量", "週成交量", "日成交量燈號", "週成交量燈號",
+        "防追高燈號", "燈號觸發原因", "風控備註",
+        "Mansfield_RS", "5日量比",
+        "日_BIAS20(%)", "日_超上軌(%)", "週_BIAS20(%)", "週_超上軌(%)",
+        "RSI(14)", "CCI(20)", "ADX", "BB位置(%)", "BB帶寬(%)",
+        "TP乖離(%)", "DC55位置(%)", "SK", "SD",
     ]
-    pin_order = [c for c in pin_order if c in filtered.columns]
-    rest_cols = [c for c in filtered.columns if c not in pin_order]
-    display_df = filtered[pin_order + rest_cols].reset_index(drop=True)
+    ordered_cols = [c for c in desired_order if c in filtered.columns]
+    rest_cols = [c for c in filtered.columns if c not in ordered_cols]
+    display_df = filtered[ordered_cols + rest_cols].reset_index(drop=True)
+
+    # 僅將最左側基本欄位凍結，避免佔滿螢幕
+    pinned_cols = {"股票代號", "公司名稱", "資本額(億)", "產業類別"}
+    text_cols = {
+        "股票代號", "公司名稱", "產業類別", "最後日期",
+        "命中策略清單", "日成交量燈號", "週成交量燈號",
+        "防追高燈號", "燈號觸發原因", "風控備註",
+    }
 
     col_cfg = {}
-    for c in pin_order:
-        if c in ("股票代號", "公司名稱", "日成交量燈號", "週成交量燈號", "防追高燈號", "燈號觸發原因"):
-            col_cfg[c] = st.column_config.TextColumn(c, pinned=True)
+    for c in ordered_cols:
+        is_pinned = c in pinned_cols
+        if c in text_cols:
+            col_cfg[c] = st.column_config.TextColumn(c, pinned=is_pinned)
         else:
-            col_cfg[c] = st.column_config.NumberColumn(c, pinned=True)
+            col_cfg[c] = st.column_config.NumberColumn(c, pinned=is_pinned)
 
     _show_df(
         display_df,
@@ -3532,22 +3585,64 @@ def render_tab_strategy12_short():
                     kw_mask |= filtered[sc].astype(str).str.contains(kw, case=False, na=False, regex=False)
                 filtered = filtered[kw_mask]
 
+    # ★ NEW：成交量燈號篩選（日成交量燈號 / 週成交量燈號）
+    vcol1, vcol2 = st.columns(2)
+    with vcol1:
+        if "日成交量燈號" in df.columns:
+            d_vol_opts = sorted(df["日成交量燈號"].dropna().astype(str).unique().tolist())
+            sel_d_vols = st.multiselect(
+                "📊 日成交量燈號篩選",
+                options=d_vol_opts,
+                default=d_vol_opts,
+                key=f"s12s_dvol_{sel_sheet}",
+            )
+            if sel_d_vols:
+                filtered = filtered[filtered["日成交量燈號"].astype(str).isin(sel_d_vols)]
+    with vcol2:
+        if "週成交量燈號" in df.columns:
+            w_vol_opts = sorted(df["週成交量燈號"].dropna().astype(str).unique().tolist())
+            sel_w_vols = st.multiselect(
+                "📊 週成交量燈號篩選",
+                options=w_vol_opts,
+                default=w_vol_opts,
+                key=f"s12s_wvol_{sel_sheet}",
+            )
+            if sel_w_vols:
+                filtered = filtered[filtered["週成交量燈號"].astype(str).isin(sel_w_vols)]
+
     st.success(f"✅ 篩選後共 **{len(filtered)}** 檔")
 
-    pin_order = [
-        "股票代號", "公司名稱", "命中反相數", "日成交量", "日成交量燈號",
-        "防殺低燈號", "燈號觸發原因", "收盤價", "建議停利價(回補)", "建議停損價(防守)",
+    # 反相放空總表對應之完整顯示順序
+    desired_order = [
+        "股票代號", "公司名稱", "資本額(億)", "產業類別", "最後日期",
+        "收盤價", "建議停利價(回補)", "建議停損價(防守)",
+        "命中反相數", "命中反相清單",
+        "日成交量", "週成交量", "日成交量燈號", "週成交量燈號",
+        "防殺低燈號", "燈號觸發原因", "風控備註",
+        "Mansfield_RS", "5日量比",
+        "日_BIAS20(%)", "日_超上軌(%)", "週_BIAS20(%)", "週_超上軌(%)",
+        "RSI(14)", "CCI(20)", "ADX", "BB位置(%)", "BB帶寬(%)",
+        "TP乖離(%)", "DC55位置(%)", "SK", "SD",
     ]
-    pin_order = [c for c in pin_order if c in filtered.columns]
-    rest_cols = [c for c in filtered.columns if c not in pin_order]
-    display_df = filtered[pin_order + rest_cols].reset_index(drop=True)
+    ordered_cols = [c for c in desired_order if c in filtered.columns]
+    rest_cols = [c for c in filtered.columns if c not in ordered_cols]
+    display_df = filtered[ordered_cols + rest_cols].reset_index(drop=True)
+
+    # 僅將最左側基本欄位凍結，避免佔滿螢幕
+    pinned_cols = {"股票代號", "公司名稱", "資本額(億)", "產業類別"}
+    text_cols = {
+        "股票代號", "公司名稱", "產業類別", "最後日期",
+        "命中反相清單", "日成交量燈號", "週成交量燈號",
+        "防殺低燈號", "燈號觸發原因", "風控備註",
+    }
 
     col_cfg = {}
-    for c in pin_order:
-        if c in ("股票代號", "公司名稱", "日成交量燈號", "防殺低燈號", "燈號觸發原因"):
-            col_cfg[c] = st.column_config.TextColumn(c, pinned=True)
+    for c in ordered_cols:
+        is_pinned = c in pinned_cols
+        if c in text_cols:
+            col_cfg[c] = st.column_config.TextColumn(c, pinned=is_pinned)
         else:
-            col_cfg[c] = st.column_config.NumberColumn(c, pinned=True)
+            col_cfg[c] = st.column_config.NumberColumn(c, pinned=is_pinned)
 
     _show_df(
         display_df,
