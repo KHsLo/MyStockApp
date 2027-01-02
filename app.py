@@ -373,6 +373,93 @@ def _arrow_safe(df):
 
 
 # =========================
+# ★ NEW：直通 GitHub 技術子圖（自動把「代號 / 股票代號 / 代碼 / 公司名稱」變成超連結）
+# =========================
+import json
+import urllib.request
+
+GITHUB_CHART_BASE = "https://khslo.github.io/my-charts/"
+COMPANIES_JSON_URL = "https://khslo.github.io/my-charts/companies.json"
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _load_company_name_to_code():
+    """僅在表格只有「公司名稱」而沒有代號欄時，從 GitHub 反查代號用"""
+    try:
+        with urllib.request.urlopen(COMPANIES_JSON_URL, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return {str(k).strip(): str(v).strip().zfill(4) for k, v in data.items()}
+    except Exception:
+        return {}
+
+def _extract_code_4(val):
+    if val is None or str(val).strip() == "":
+        return ""
+    s = re.sub(r"\D", "", str(val))
+    return s[:4].zfill(4) if s else ""
+
+def _apply_chart_links(df, column_config=None, default_type="daily"):
+    """
+    自動將 df 內的「代號 / 股票代號 / 代碼 / 公司名稱」本身轉換為直通 GitHub 秀圖的超連結，
+    保留原本顯示文字、欄寬 (width) 與凍結 (pinned) 設定。
+    注意：不會修改原始 df，因此 CSV 匯出仍是乾淨文字。
+    """
+    if df is None or df.empty:
+        return df, (dict(column_config) if column_config else {})
+
+    out = df.copy()
+    cfg = dict(column_config) if column_config else {}
+
+    code_cols = [c for c in ["代號", "股票代號", "代碼"] if c in out.columns]
+    name_col = "公司名稱" if "公司名稱" in out.columns else None
+
+    if not code_cols and not name_col:
+        return out, cfg
+
+    # 取得每列對應的 4 碼股票代號
+    if code_cols:
+        ref_codes = out[code_cols[0]].apply(_extract_code_4)
+    else:
+        name_map = _load_company_name_to_code()
+        ref_codes = out[name_col].astype(str).str.strip().map(lambda n: name_map.get(n, ""))
+
+    def _to_link_list(series):
+        links = []
+        for raw_txt, c4 in zip(series.fillna("").astype(str), ref_codes):
+            label = raw_txt.strip()
+            if c4:
+                # 直接將原文字放在 #label= 後方，讓 display_text 抓出原樣顯示
+                links.append(f"{GITHUB_CHART_BASE}?code={c4}&type={default_type}#label={label}")
+            else:
+                links.append(label)
+        return links
+
+    for col in code_cols + ([name_col] if name_col else []):
+        out[col] = _to_link_list(out[col])
+        existing = cfg.get(col, {})
+        # 保留原本 TextColumn 設定的 pinned 與 width
+        pinned = existing.get("pinned", None) if isinstance(existing, dict) else None
+        width = existing.get("width", None) if isinstance(existing, dict) else None
+
+        link_kwargs = {
+            "label": col,
+            "help": f"點擊「{col}」直接開啟 GitHub 技術子圖",
+            "display_text": r"#label=(.*)$",
+        }
+        if pinned is not None:
+            link_kwargs["pinned"] = pinned
+        if width is not None:
+            link_kwargs["width"] = width
+        cfg[col] = st.column_config.LinkColumn(**link_kwargs)
+
+    return out, cfg
+
+def _show_df(df, column_config=None, default_type="daily", **kwargs):
+    """包裝 st.dataframe：顯示時自動套用超連結，不影響原始 DataFrame"""
+    linked_df, linked_cfg = _apply_chart_links(df, column_config=column_config, default_type=default_type)
+    return st.dataframe(_arrow_safe(linked_df), column_config=linked_cfg, **kwargs)
+
+
+# =========================
 # 取消全選 回呼
 # =========================
 def _make_deselect_all_cb(keys):
@@ -659,13 +746,15 @@ def render_result(df, key_prefix, extra_pinned=None, sort_by=None, sort_ascendin
     st.success(f"✅ 共 {len(df)} 檔符合")
 
     column_config = _build_pinned_config(df, extra_pinned=extra_pinned)
+    chart_type = 'weekly' if 'weekly' in str(key_prefix).lower() else 'daily'
+    linked_df, linked_cfg = _apply_chart_links(df, column_config=column_config, default_type=chart_type)
 
     st.data_editor(
-        _arrow_safe(df),
+        _arrow_safe(linked_df),
         width='stretch',
-        height=_calc_table_height(len(df)),
-        column_config=column_config,
-        column_order=list(df.columns),
+        height=_calc_table_height(len(linked_df)),
+        column_config=linked_cfg,
+        column_order=list(linked_df.columns),
         hide_index=True,
         disabled=True,  # 设为只读
         key=f'{key_prefix}_editor_{datetime.now().timestamp()}',  # 确保 key 唯一
@@ -1087,8 +1176,8 @@ def render_tab_intersection():
 
     column_config = _build_pinned_config(result)
 
-    st.dataframe(
-        _arrow_safe(result),
+    _show_df(
+        result,
         width='stretch',
         height=_calc_table_height(len(result)),
         column_config=column_config,
@@ -1149,8 +1238,8 @@ def render_tab_intersection_3line():
 
     column_config = _build_pinned_config(result)
 
-    st.dataframe(
-        _arrow_safe(result),
+    _show_df(
+        result,
         width='stretch',
         height=_calc_table_height(len(result)),
         column_config=column_config,
@@ -1211,8 +1300,8 @@ def render_tab_intersection_ribbon():
 
     column_config = _build_pinned_config(result)
 
-    st.dataframe(
-        _arrow_safe(result),
+    _show_df(
+        result,
         width='stretch',
         height=_calc_table_height(len(result)),
         column_config=column_config,
@@ -1272,8 +1361,8 @@ def render_tab_intersection_cci():
 
     column_config = _build_pinned_config(result)
 
-    st.dataframe(
-        _arrow_safe(result),
+    _show_df(
+        result,
         width='stretch',
         height=_calc_table_height(len(result)),
         column_config=column_config,
@@ -1359,8 +1448,8 @@ def render_tab_intersection_mansfield():
 
     column_config = _build_pinned_config(result)
 
-    st.dataframe(
-        _arrow_safe(result),
+    _show_df(
+        result,
         width='stretch',
         height=_calc_table_height(len(result)),
         column_config=column_config,
@@ -1756,8 +1845,8 @@ def render_tab_intersection_danzan():
 
     column_config = _build_pinned_config(result)
 
-    st.dataframe(
-        _arrow_safe(result),
+    _show_df(
+        result,
         width='stretch',
         height=_calc_table_height(len(result)),
         column_config=column_config,
@@ -1827,8 +1916,8 @@ def render_tab_intersection_hull_uptrend():
 
     column_config = _build_pinned_config(result)
 
-    st.dataframe(
-        _arrow_safe(result),
+    _show_df(
+        result,
         width='stretch',
         height=_calc_table_height(len(result)),
         column_config=column_config,
@@ -2343,8 +2432,9 @@ def _render_tp_bull_single(date_str, period_label, col_tp_bull,
         else:
             col_cfg[c] = st.column_config.TextColumn(c, width=w)
 
-    st.dataframe(
-        _arrow_safe(display_df),
+    _show_df(
+        display_df,
+        default_type=period_label,
         use_container_width=False,
         height=_calc_table_height(len(display_df)),
         column_config=col_cfg,
@@ -2453,8 +2543,8 @@ def _render_tp_bull_intersection(date_str, col_tp_bull, freshness,
         else:
             col_cfg[c] = st.column_config.TextColumn(c, width=w)
 
-    st.dataframe(
-        _arrow_safe(result),
+    _show_df(
+        result,
         use_container_width=False,
         height=_calc_table_height(len(result)),
         column_config=col_cfg,
@@ -3324,8 +3414,8 @@ def render_tab_strategy12():
         else:
             col_cfg[c] = st.column_config.NumberColumn(c, pinned=True)
 
-    st.dataframe(
-        _arrow_safe(display_df),
+    _show_df(
+        display_df,
         width="stretch",
         height=_calc_table_height(len(display_df)),
         column_config=col_cfg,
@@ -3457,8 +3547,8 @@ def render_tab_strategy12_short():
         else:
             col_cfg[c] = st.column_config.NumberColumn(c, pinned=True)
 
-    st.dataframe(
-        _arrow_safe(display_df),
+    _show_df(
+        display_df,
         width="stretch",
         height=_calc_table_height(len(display_df)),
         column_config=col_cfg,
@@ -3597,8 +3687,9 @@ def _render_downtrend_single(full_path, filename, date_str, key_prefix):
         else:
             col_cfg[c] = st.column_config.TextColumn(c, width=w)
 
-    st.dataframe(
-        _arrow_safe(display_df),
+    _show_df(
+        display_df,
+        default_type=('weekly' if 'weekly' in str(key_prefix).lower() else 'daily'),
         use_container_width=False,
         height=_calc_table_height(len(display_df)),
         column_config=col_cfg,
@@ -3679,8 +3770,8 @@ def _render_downtrend_intersection(daily_path, daily_file, daily_date,
     result = result[front]
 
     st.success(f"✅ 日週突破共振 **{len(result)} 檔**")
-    st.dataframe(
-        _arrow_safe(result),
+    _show_df(
+        result,
         use_container_width=False,
         height=_calc_table_height(len(result)),
         hide_index=True,
@@ -3926,8 +4017,9 @@ def _render_strsi_single(filename, date_str, period_label, freshness, key_prefix
         else:
             col_cfg[c] = st.column_config.TextColumn(c, width=w)
 
-    st.dataframe(
-        _arrow_safe(display_df),
+    _show_df(
+        display_df,
+        default_type=period_label,
         use_container_width=False,
         height=_calc_table_height(len(display_df)),
         column_config=col_cfg,
@@ -4034,8 +4126,8 @@ def _render_strsi_intersection(daily_filename, daily_date, weekly_filename, week
         else:
             col_cfg[c] = st.column_config.TextColumn(c, width=w)
 
-    st.dataframe(
-        _arrow_safe(result),
+    _show_df(
+        result,
         use_container_width=False,
         height=_calc_table_height(len(result)),
         column_config=col_cfg,
@@ -4254,8 +4346,9 @@ def _render_tp_bb_single(full_path, filename, date_str, key_prefix):
     other_cols = [c for c in result.columns if c not in pin_order]
     display_df = result[pin_order + other_cols]
 
-    st.dataframe(
-        _arrow_safe(display_df),
+    _show_df(
+        display_df,
+        default_type=('weekly' if 'weekly' in str(key_prefix).lower() else 'daily'),
         use_container_width=False,
         height=_calc_table_height(len(display_df)),
         hide_index=True,
@@ -4323,8 +4416,8 @@ def _render_tp_bb_intersection(daily_path, daily_file, daily_date,
     result = result[front]
 
     st.success(f"✅ 日週 TP+BB 多因子共振 **{len(result)} 檔**")
-    st.dataframe(
-        _arrow_safe(result),
+    _show_df(
+        result,
         use_container_width=False,
         height=_calc_table_height(len(result)),
         hide_index=True,
@@ -4447,8 +4540,8 @@ def render_sidebar_xlsx_preview(filename):
         view_df = view_df[mask]
 
     st.success(f"✅ 共 **{len(view_df)}** 筆資料（原始 {len(df)} 筆）")
-    st.dataframe(
-        _arrow_safe(view_df),
+    _show_df(
+        view_df,
         width="stretch",
         height=_calc_table_height(len(view_df)),
         hide_index=True,
